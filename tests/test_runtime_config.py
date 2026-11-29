@@ -1,0 +1,459 @@
+"""Runtime supervision configuration contract (iteration 66.04).
+
+These tests define the versioned ``bt_api_runtime/v1`` document before the
+implementation exists.  The parser is pure data: it resolves paths against
+the document's base directory, refuses unknown keys and non-local bindings,
+and records every still-open D66 decision as a finite readiness blocker.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from bt_api_run_contracts import (
+    AccessMode,
+    OperatorRole,
+    RuntimeContractError,
+    UnitKind,
+    decision_blockers,
+    parse_runtime_config,
+    parse_runtime_config_file,
+    require_decisions_resolved,
+)
+
+
+# Use an absolute path in the host's native form.  On Windows a leading "/"
+# is root-relative (no drive), which os.path.join treats differently from the
+# product's abspath-based resolution; abspath keeps both sides consistent.
+BASE_DIR = os.path.abspath("/opt/bt-runtime/configs")
+
+
+def _unit_yaml(**overrides):
+    values = {
+        "name": "rb_ma_direct",
+        "kind": "strategy",
+        "dir": "../examples/007/rb_ma_direct",
+        "entry": "run.py",
+        "python": "/usr/bin/python3",
+        "args": ["--config", "config.yaml", "--run-seconds", "0"],
+        "env_file": "../secrets/simnow.env",
+        "access": "direct",
+        "heartbeat_interval_s": 1.0,
+        "start_timeout_s": 30.0,
+        "stop": {"graceful_timeout_s": 35.0, "kill_timeout_s": 10.0},
+        "restart": {"policy": "never"},
+    }
+    values.update(overrides)
+    lines = ["  - name: {}".format(values["name"])]
+    for key, value in values.items():
+        if key == "name" or value is None:
+            continue
+        if key == "args":
+            lines.append(
+                "    args: [{}]".format(", ".join('"{}"'.format(item) for item in value))
+            )
+        elif key in ("stop", "restart", "gateway"):
+            lines.append("    {}:".format(key))
+            for nested_key, nested_value in value.items():
+                lines.append("      {}: {}".format(nested_key, nested_value))
+        elif isinstance(value, str):
+            lines.append('    {}: "{}"'.format(key, value))
+        else:
+            lines.append("    {}: {}".format(key, value))
+    return "\n".join(lines)
+
+
+def _config(*units, api=None, home="runtime_home", operators=None, monitor=None, extra=""):
+    if api is None:
+        api = {
+            "transport": "http_json",
+            "bind": "127.0.0.1",
+            "port": 8765,
+            "identity_mechanism": "subject_token",
+        }
+    if operators is None:
+        operators = [("alice", "operator", ["*"])]
+    if monitor is None:
+        monitor = False
+    lines = [
+        "schema: bt_api_runtime/v1",
+        'home: "{}"'.format(home),
+        "api:",
+    ]
+    for key, value in api.items():
+        lines.append(
+            '  {}: "{}"'.format(key, value) if key == "bind" else "  {}: {}".format(key, value)
+        )
+    lines.append("operators:")
+    for name, role, units_scope in operators:
+        lines.append("  - name: {}".format(name))
+        lines.append("    role: {}".format(role))
+        lines.append("    units: [{}]".format(", ".join('"{}"'.format(item) for item in units_scope)))
+    lines.append("monitor_events:")
+    lines.append("  enabled: {}".format(str(monitor).lower()))
+    lines.append("units:")
+    if units:
+        lines.extend(units)
+    else:
+        lines[-1] = "units: []"
+    text = "\n".join(lines) + "\n"
+    if extra:
+        text += extra
+    return text
+
+
+def _parse(text, base_dir=BASE_DIR):
+    return parse_runtime_config(text, base_dir=base_dir)
+
+
+def _code(text, base_dir=BASE_DIR):
+    with pytest.raises(RuntimeContractError) as caught:
+        _parse(text, base_dir=base_dir)
+    return caught.value.code
+
+
+def test_valid_direct_configuration_resolves_every_relative_path():
+    config = _parse(_config(_unit_yaml()))
+
+    unit = config.units[0]
+    assert config.schema == "bt_api_runtime/v1"
+    assert config.home == os.path.normpath(os.path.join(BASE_DIR, "runtime_home"))
+    assert unit.kind is UnitKind.STRATEGY
+    assert unit.access is AccessMode.DIRECT
+    assert unit.strategy_dir == os.path.normpath(
+        os.path.join(BASE_DIR, "../examples/007/rb_ma_direct")
+    )
+    assert unit.entry == os.path.normpath(os.path.join(unit.strategy_dir, "run.py"))
+    assert unit.env_file == os.path.normpath(os.path.join(BASE_DIR, "../secrets/simnow.env"))
+    assert unit.args == ("--config", "config.yaml", "--run-seconds", "0")
+    assert unit.restart.policy == "never"
+    assert config.operators[0].role is OperatorRole.OPERATOR
+
+
+def test_gateway_unit_requires_and_resolves_its_gateway_section():
+    gateway_unit = _unit_yaml(
+        name="rb_ma_gateway",
+        access="gateway",
+        env_file=None,
+        gateway={"account_dir": "../gateway/account"},
+        stop={
+            "graceful_timeout_s": 35.0,
+            "drain_timeout_s": 10.0,
+            "kill_timeout_s": 5.0,
+        },
+    )
+    config = _parse(_config(gateway_unit))
+
+    unit = config.units[0]
+    assert unit.access is AccessMode.GATEWAY
+    assert unit.gateway is not None
+    assert unit.gateway.account_dir == os.path.normpath(
+        os.path.join(BASE_DIR, "../gateway/account")
+    )
+    assert unit.stop.drain_timeout_s == 10.0
+
+
+def test_unknown_top_level_and_nested_keys_are_refused():
+    assert _code(_config(_unit_yaml(), extra="unexpected: 1\n")) == "unknown_field"
+    assert _code(_config(_unit_yaml(mystery=1))) == "unknown_field"
+    assert _code(_config(_unit_yaml(stop={"graceful_timeout_s": 1.0, "kill_timeout_s": 1.0, "x": 1}))) == "unknown_field"
+    assert _code(_config(_unit_yaml(restart={"policy": "never", "x": 1}))) == "unexpected_restart_parameter"
+    api = {
+        "transport": "http_json",
+        "bind": "127.0.0.1",
+        "port": 8765,
+        "identity_mechanism": "subject_token",
+        "extra": 1,
+    }
+    assert _code(_config(_unit_yaml(), api=api)) == "unknown_field"
+
+
+def test_missing_required_fields_are_refused():
+    assert _code("home: x\n") == "missing_field"
+    text = _config(_unit_yaml()).replace("  port: 8765\n", "")
+    assert _code(text) == "missing_field"
+    text = _config(_unit_yaml()).replace('    access: "direct"\n', "")
+    assert _code(text) == "missing_field"
+    text = _config(_unit_yaml()).replace("    heartbeat_interval_s: 1.0\n", "")
+    assert _code(text) == "missing_field"
+
+
+def test_schema_dispatch_never_silently_maps_old_documents():
+    assert _code("schema_version: 2\nmode: paper\n") == "not_runtime_config"
+    assert _code("schema: bt_api_runtime/v2\n") == "unsupported_schema_version"
+    assert _code("schema: 1\n") == "unsupported_schema_version"
+    assert _code("schema: bt_api_runtime/v1\nschema_version: 2\n") == "unknown_field"
+
+
+def test_non_local_bindings_are_refused():
+    for bind in ("0.0.0.0", "192.168.1.10", "::", "10.0.0.1"):
+        api = {
+            "transport": "http_json",
+            "bind": bind,
+            "port": 8765,
+            "identity_mechanism": "subject_token",
+        }
+        assert _code(_config(_unit_yaml(), api=api)) == "non_loopback_bind", bind
+
+
+def test_loopback_addresses_and_local_sockets_are_accepted():
+    for bind in ("127.0.0.1", "127.5.2.1", "::1", "localhost"):
+        api = {
+            "transport": "http_json",
+            "bind": bind,
+            "port": 8765,
+            "identity_mechanism": "subject_token",
+        }
+        config = _parse(_config(_unit_yaml(), api=api))
+        assert config.api.bind == bind
+    api = {
+        "transport": "local_socket",
+        "bind": "/tmp/bt-runtime.sock",
+        "port": 8765,
+        "identity_mechanism": "subject_token",
+    }
+    assert _parse(_config(_unit_yaml(), api=api)).api.bind == "/tmp/bt-runtime.sock"
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    (
+        ("name", ""),
+        ("dir", ""),
+        ("entry", ""),
+    ),
+)
+def test_empty_required_unit_values_are_refused(field, value):
+    unit = _unit_yaml()
+    unit = "\n".join(
+        '    {}: "{}"'.format(field, value)
+        if line.strip().startswith(field + ":")
+        else '  - name: "{}"'.format(value)
+        if field == "name" and line.strip().startswith("- name:")
+        else line
+        for line in unit.splitlines()
+    )
+    assert _code(_config(unit)) == "empty_value"
+
+
+def test_empty_home_and_bind_are_refused():
+    assert _code(_config(_unit_yaml(), home="")) == "empty_value"
+    api = {
+        "transport": "http_json",
+        "bind": "",
+        "port": 8765,
+        "identity_mechanism": "subject_token",
+    }
+    assert _code(_config(_unit_yaml(), api=api)) == "empty_value"
+
+
+def test_relative_entry_cannot_escape_the_strategy_directory():
+    assert _code(_config(_unit_yaml(entry="../run.py"))) == "path_escape"
+    assert _code(_config(_unit_yaml(entry="/etc/passwd"))) == "path_escape"
+
+
+def test_unexpanded_home_and_environment_syntax_is_refused():
+    assert _code(_config(_unit_yaml(dir="~/strategy"))) == "invalid_path"
+    assert _code(_config(_unit_yaml(dir="$HOME/strategy"))) == "invalid_path"
+    assert _code(_config(_unit_yaml(dir="%TEMP%/strategy"))) == "invalid_path"
+
+
+def test_interpreter_must_be_absolute_and_not_resolved_through_path():
+    assert _code(_config(_unit_yaml(python="python3"))) == "invalid_interpreter"
+    assert _code(_config(_unit_yaml(python=""))) == "empty_value"
+
+
+def test_duplicate_names_and_directories_are_refused():
+    first = _unit_yaml(name="a", dir="../s/one")
+    second = _unit_yaml(name="b", dir="../s/two")
+    assert len(_parse(_config(first, second)).units) == 2
+    assert _code(_config(first, _unit_yaml(name="a", dir="../s/two"))) == "duplicate_unit_name"
+    assert _code(_config(first, _unit_yaml(name="b", dir="../s/one"))) == "duplicate_strategy_dir"
+    assert (
+        _code(_config(first, _unit_yaml(name="b", dir="../s/one/../one")))
+        == "duplicate_strategy_dir"
+    )
+
+
+def test_unit_kinds_are_versioned_and_service_kinds_are_not_implemented():
+    for kind in ("gateway", "risk", "execution", "monitor"):
+        assert _code(_config(_unit_yaml(kind=kind))) == "unit_kind_unsupported"
+    assert _code(_config(_unit_yaml(kind="strategy_v2"))) == "invalid_unit_kind"
+
+
+def test_access_mode_rules():
+    assert _code(_config(_unit_yaml(access="paper"))) == "invalid_access"
+    assert _code(_config(_unit_yaml(access="gateway"))) == "gateway_section_required"
+    assert _code(_config(_unit_yaml(gateway={"account_dir": "../gw"}))) == "gateway_section_not_allowed"
+    gateway_env = _unit_yaml(
+        access="gateway",
+        env_file="../secret.env",
+        gateway={"account_dir": "../gw"},
+        stop={
+            "graceful_timeout_s": 1.0,
+            "drain_timeout_s": 1.0,
+            "kill_timeout_s": 1.0,
+        },
+    )
+    assert _code(_config(gateway_env)) == "gateway_credentials_not_allowed"
+
+
+def test_drain_timeout_is_gateway_only():
+    direct_with_drain = _unit_yaml(
+        stop={
+            "graceful_timeout_s": 1.0,
+            "drain_timeout_s": 1.0,
+            "kill_timeout_s": 1.0,
+        }
+    )
+    assert _code(_config(direct_with_drain)) == "unexpected_drain_timeout"
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    (
+        ("heartbeat_interval_s", "0"),
+        ("heartbeat_interval_s", "-1"),
+        ("heartbeat_interval_s", "true"),
+        ("heartbeat_interval_s", '"1.0"'),
+        ("heartbeat_interval_s", ".nan"),
+        ("start_timeout_s", "0"),
+    ),
+)
+def test_timeouts_are_positive_finite_numbers(key, value):
+    unit = _unit_yaml()
+    unit = "\n".join(
+        "    {}: {}".format(key, value) if line.strip().startswith(key + ":") else line
+        for line in unit.splitlines()
+    )
+    assert _code(_config(unit)) == "invalid_timeout"
+
+
+def test_restart_policy_never_is_the_only_frozen_value():
+    assert _code(_config(_unit_yaml(restart={"policy": "on_failure"}))) == "restart_policy_decision_pending"
+    assert _code(_config(_unit_yaml(restart={"policy": "always"}))) == "invalid_restart_policy"
+    assert _code(_config(_unit_yaml(restart={"policy": "never", "max_attempts": 3}))) == (
+        "unexpected_restart_parameter"
+    )
+
+
+def test_operators_and_roles_are_the_adopted_three_tier_model():
+    assert _code(_config(_unit_yaml(), operators=[("root", "superuser", ["*"])])) == "invalid_role"
+    assert _code(_config(_unit_yaml(), operators=[("alice", "operator", ["*"]), ("alice", "viewer", ["*"])])) == (
+        "duplicate_operator"
+    )
+    non_string_scope = _config(_unit_yaml()).replace('units: ["*"]', "units: [1]")
+    assert _code(non_string_scope) == "invalid_operator"
+    config = _parse(_config())
+    # D66-14 option a was adopted on 2026-11-16: viewer/operator/admin per unit.
+    assert "operator_model_decision_pending" not in decision_blockers(config)
+    assert [operator.role for operator in config.operators] == [OperatorRole.OPERATOR]
+
+
+def test_monitor_events_requires_an_explicit_boolean():
+    config = _parse(_config(_unit_yaml(), monitor=False))
+    assert config.monitor_events.enabled is False
+    text = _config(_unit_yaml()).replace("  enabled: false", '  enabled: "false"')
+    assert _code(text) == "invalid_monitor_events"
+
+
+def test_credential_channel_and_open_decisions_are_reported_not_guessed():
+    config = _parse(_config(_unit_yaml()))
+    blockers = decision_blockers(config)
+    # D66-03 option a (loopback HTTP/JSON) and the subject-token identity
+    # mechanism were adopted on 2026-11-16, so only decisions that are still
+    # open remain reported.
+    assert "control_transport_decision_pending" not in blockers
+    assert "identity_mechanism_decision_pending" not in blockers
+    assert "credential_channel_decision_pending" in blockers
+    with pytest.raises(RuntimeContractError) as caught:
+        require_decisions_resolved(config)
+    assert caught.value.code == "credential_channel_decision_pending"
+    assert "credential_channel_decision_pending" in caught.value.blockers
+
+    other_transport = _parse(
+        _config(
+            _unit_yaml(),
+            api={
+                "transport": "service_host",
+                "bind": "127.0.0.1",
+                "port": 8765,
+                "identity_mechanism": "subject_token",
+            },
+        )
+    )
+    assert "control_transport_decision_pending" in decision_blockers(other_transport)
+
+    other_identity = _parse(
+        _config(
+            _unit_yaml(),
+            api={
+                "transport": "http_json",
+                "bind": "127.0.0.1",
+                "port": 8765,
+                "identity_mechanism": "os_subject",
+            },
+        )
+    )
+    assert "identity_mechanism_decision_pending" in decision_blockers(other_identity)
+
+    gateway = _parse(
+        _config(
+            "\n".join(
+                line
+                for line in _unit_yaml(
+                    name="gw",
+                    access="gateway",
+                    env_file=None,
+                    stop={
+                        "graceful_timeout_s": 1.0,
+                        "drain_timeout_s": 1.0,
+                        "kill_timeout_s": 1.0,
+                    },
+                    gateway={"account_dir": "../gw"},
+                ).splitlines()
+                if "env_file: None" not in line
+            )
+        )
+    )
+    assert "gateway_control_port_decision_pending" in decision_blockers(gateway)
+
+
+def test_file_parser_uses_the_document_directory_and_finite_io_codes(tmp_path):
+    (tmp_path / "cfg").mkdir()
+    path = tmp_path / "cfg" / "runtime.yaml"
+    path.write_text(_config(_unit_yaml()), encoding="utf-8")
+    config = parse_runtime_config_file(path)
+    assert config.home == os.path.normpath(str(tmp_path / "cfg" / "runtime_home"))
+
+    with pytest.raises(RuntimeContractError) as missing:
+        parse_runtime_config_file(tmp_path / "cfg" / "missing.yaml")
+    assert missing.value.code == "config_not_found"
+
+    with pytest.raises(RuntimeContractError) as directory:
+        parse_runtime_config_file(tmp_path / "cfg")
+    assert directory.value.code == "config_unreadable"
+
+
+def test_document_input_guards_reuse_the_contract_loader():
+    assert _code(b"") == "invalid_yaml"
+    with pytest.raises(RuntimeContractError) as caught:
+        _parse(42)
+    assert caught.value.code == "invalid_input_type"
+    duplicate = _config(_unit_yaml()) + "home: other\n"
+    assert _code(duplicate) == "duplicate_key"
+    multiple = _config(_unit_yaml()) + "---\nhome: other\n"
+    assert _code(multiple) == "multiple_documents"
+    alias = _config(_unit_yaml()) + "x: &a 1\n"
+    assert _code(alias) == "invalid_yaml"
+
+
+def test_configuration_is_immutable_and_round_trips_its_unit_records():
+    config = _parse(_config(_unit_yaml()))
+    unit = config.units[0]
+    with pytest.raises(Exception):
+        unit.name = "other"  # type: ignore[misc]
+    assert config.units == (unit,)
+    assert unit.to_mapping()["name"] == unit.name
