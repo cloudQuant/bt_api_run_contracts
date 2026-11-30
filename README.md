@@ -6,12 +6,14 @@ in iteration 77; it is now the single owner of the contract types consumed by
 `bt_api_runtime`, `bt_api_py` and (by schema reference only) `backtrader`.
 
 Runtime dependency surface remains PyYAML plus the Python standard library.
-`BacktraderIdentityReader` performs a function-local, optional import of
-`backtrader` and is not a hard dependency.
+Version 0.3.0 removes `BacktraderIdentityReader`; identity file reading is owned
+by `bt_api_runtime.strategy_state.RuntimeIdentityReader`. This package defines
+only the unique IdentityRead, IdentityState, UnitIdentity and reader protocol;
+it has no Backtrader or Runtime import dependency.
 
 **Naming**: repository, distribution and Python package are all plural
-(`bt_api_run_contracts` / `bt-api-run-contracts`). Version `0.2.0` starts this
-repository. The versioned wire schema string `bt_api_run_contract.control/v1`
+(`bt_api_run_contracts` / `bt-api-run-contracts`). Version `0.2.0` started this
+repository; `0.3.0` is the current local candidate. The versioned wire schema string `bt_api_run_contract.control/v1`
 is deliberately unchanged: it is a file-format identifier, not a package name,
 and renaming it would break rolling compatibility with existing control files.
 The historical 0.1.x wheel records below refer to the previous singular

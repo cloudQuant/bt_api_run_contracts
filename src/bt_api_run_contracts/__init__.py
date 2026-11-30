@@ -32,7 +32,6 @@ from .control import (
 )
 from .errors import RESULT_CODES, RUNTIME_ERROR_CODES, RunConfigError, RuntimeContractError
 from .identity import (
-    BacktraderIdentityReader,
     IdentityRead,
     IdentityReader,
     UnitIdentity,
@@ -132,7 +131,6 @@ __all__ = [
     "FinalSummary",
     "GatewayConfig",
     "IdentityState",
-    "BacktraderIdentityReader",
     "IdentityRead",
     "IdentityReader",
     "UnitIdentity",

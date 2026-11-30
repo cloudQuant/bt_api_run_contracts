@@ -1,13 +1,8 @@
-"""Read-only strategy identity contract and the optional Backtrader adapter.
+"""Read-only strategy identity data and reader protocol.
 
 Iteration 77: this module was migrated out of
-``bt_api_runtime.supervision.identity`` so the DTOs and the reader share one
-owner. ``PRESENT`` proves only that a well-formed local identity file was read;
-it never proves an account, session or permission.
-
-``BacktraderIdentityReader`` imports Backtrader lazily inside ``read()`` and is
-therefore an optional integration adapter, not a package dependency. Installing
-``bt-api-run-contracts`` alone must not require Backtrader.
+``bt_api_runtime.supervision.identity``. ``PRESENT`` is a reader's observation;
+the contract itself proves no account, session or permission.
 """
 
 from __future__ import annotations
@@ -45,28 +40,4 @@ class IdentityReader(Protocol):
         ...
 
 
-class BacktraderIdentityReader:
-    """Use only the framework's read-only identity API (INV66-03)."""
-
-    def read(self, strategy_dir: str) -> IdentityRead:
-        try:
-            from backtrader import read_strategy_identity
-        except Exception:  # noqa: BLE001 - optional framework import
-            return IdentityRead(IdentityState.UNKNOWN, code="identity_unavailable")
-        try:
-            result = read_strategy_identity(strategy_dir)
-            state = IdentityState(result.state)
-        except Exception:  # noqa: BLE001 - framework port must be fail-closed
-            return IdentityRead(IdentityState.UNKNOWN, code="identity_unavailable")
-        identity = None
-        if result.identity is not None:
-            identity = UnitIdentity(
-                strategy_uuid=result.identity.strategy_uuid,
-                hostname=result.identity.hostname,
-                strategy_dir=result.identity.strategy_dir,
-                account_hash=result.identity.account_hash,
-            )
-        return IdentityRead(state, identity=identity, code=result.code)
-
-
-__all__ = ["BacktraderIdentityReader", "IdentityRead", "IdentityReader", "UnitIdentity"]
+__all__ = ["IdentityRead", "IdentityReader", "UnitIdentity"]
