@@ -7,7 +7,7 @@ name = "bt-api-run-contracts"
 version = "0.3.0"
 description = "Pure-data run configuration, supervision and identity contracts for the bt_api family"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
 dependencies = ["PyYAML>=6.0,<7"]
 
 [tool.setuptools.packages.find]
