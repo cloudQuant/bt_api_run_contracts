@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
-from ._validate import bounded_text, canonical_uuid, json_mapping, raise_error
+from ._validate import (
+    _FrozenJsonDict,
+    bounded_text,
+    canonical_uuid,
+    freeze_json_mapping,
+    raise_error,
+    thaw_json_mapping,
+)
 from .errors import RuntimeContractError
 from .runtime_config import OperatorRole
 
@@ -254,11 +261,19 @@ class ControlRequest:
     confirm: Optional[str] = None
     all_units: bool = False
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name == "parameters" and type(value) is _FrozenJsonDict:
+            return thaw_json_mapping(value)
+        return value
+
     def __post_init__(self) -> None:
         if type(self.operation) is not ControlOperation:
             raise_error("unknown_action")
         spec = CONTROL_OPERATIONS[self.operation]
         object.__setattr__(self, "unit_name", self._unit(spec, self.unit_name))
+        if type(self.all_units) is not bool:
+            raise_error("invalid_parameter")
         if self.all_units and (not spec.allows_all_units or self.unit_name is not None):
             raise_error("invalid_parameter")
         if spec.kind == "unit_action" and not self.all_units and self.unit_name is None:
@@ -300,7 +315,7 @@ class ControlRequest:
         object.__setattr__(
             self,
             "parameters",
-            dict(json_mapping(self.parameters, max_items=MAX_CONTROL_PARAMETERS)),
+            freeze_json_mapping(self.parameters, max_items=MAX_CONTROL_PARAMETERS),
         )
 
     @staticmethod
@@ -325,7 +340,7 @@ class ControlRequest:
             "schema": CONTROL_REQUEST_SCHEMA,
             "operation": self.operation.value,
             "unit": self.unit_name,
-            "parameters": dict(self.parameters),
+            "parameters": self.parameters,
             "command_id": self.command_id,
             "reason": self.reason,
             "confirm": self.confirm,

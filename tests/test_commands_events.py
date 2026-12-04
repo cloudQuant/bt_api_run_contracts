@@ -333,3 +333,95 @@ def test_events_are_bounded_secret_free_and_finite():
         )
     assert bad_state.value.code == "invalid_state"
     assert "unit state" in str(bad_state.value).lower()
+
+
+def test_command_and_event_dtos_isolate_nested_mappings_and_bound_steps_sequence():
+    raw_params = {"targets": ["a", "b"], "meta": {"attempt": 1}}
+    cmd = RuntimeCommand(
+        command_id=_uuid(),
+        action=CommandAction.START,
+        unit_name="u",
+        reason="start",
+        actor="alice",
+        client=ClientType.CLI,
+        requested_at_utc="2026-11-15T10:00:00+00:00",
+        parameters=raw_params,
+    )
+    raw_params["targets"].append("tamper_in")
+    cmd.parameters["targets"].append("tamper_attr")
+    cmd.to_mapping()["parameters"]["meta"]["attempt"] = 99
+    assert cmd.parameters == {"targets": ["a", "b"], "meta": {"attempt": 1}}
+
+    step = CommandStep(
+        name="stop",
+        code="stopped",
+        at_utc="2026-11-15T10:00:00+00:00",
+        detail={"items": [1, 2]},
+    )
+    step.detail["items"].append(3)
+    step.to_mapping()["detail"]["items"].append(4)
+    assert step.detail == {"items": [1, 2]}
+
+    outcome = CommandOutcome(
+        command_id=_uuid(),
+        action=CommandAction.STOP,
+        unit_name="u",
+        status=CommandStatus.APPLIED,
+        code="stopped",
+        state=UnitState.STOPPED,
+        detail={"nested": {"ok": True}},
+        steps=[step],  # type: ignore[arg-type]
+    )
+    outcome.detail["nested"]["ok"] = False
+    outcome.to_mapping()["steps"][0]["detail"]["items"].append(99)
+    assert outcome.detail == {"nested": {"ok": True}}
+    assert outcome.steps[0].detail == {"items": [1, 2]}
+
+    event = RuntimeEvent(
+        sequence=2 ** 63 - 1,
+        kind=EventKind.STOP_STEP,
+        unit_name="u",
+        command_id=None,
+        at_utc="2026-11-15T10:00:00+00:00",
+        code="stopped",
+        detail={"flags": ["clean"]},
+    )
+    event.detail["flags"].append("dirty")
+    event.to_mapping()["detail"]["flags"].append("dirty2")
+    assert event.detail == {"flags": ["clean"]}
+
+    with pytest.raises(RuntimeContractError) as bad_steps_type:
+        CommandOutcome(
+            command_id=_uuid(),
+            action=CommandAction.STOP,
+            unit_name="u",
+            status=CommandStatus.APPLIED,
+            code="stopped",
+            state=UnitState.STOPPED,
+            steps=123,  # type: ignore[arg-type]
+        )
+    assert bad_steps_type.value.code == "invalid_type"
+
+    with pytest.raises(RuntimeContractError) as too_many_steps:
+        CommandOutcome(
+            command_id=_uuid(),
+            action=CommandAction.STOP,
+            unit_name="u",
+            status=CommandStatus.APPLIED,
+            code="stopped",
+            state=UnitState.STOPPED,
+            steps=tuple(step for _ in range(257)),
+        )
+    assert too_many_steps.value.code == "invalid_command"
+
+    with pytest.raises(RuntimeContractError) as seq_overflow:
+        RuntimeEvent(
+            sequence=2 ** 63,
+            kind=EventKind.STOP_STEP,
+            unit_name="u",
+            command_id=None,
+            at_utc="2026-11-15T10:00:00+00:00",
+            code=None,
+            detail={},
+        )
+    assert seq_overflow.value.code == "invalid_event"

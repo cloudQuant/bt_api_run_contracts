@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 from unicodedata import category as _unicode_category
@@ -190,6 +191,36 @@ def check_json_value(value: Any, depth: int = 0, budget: Optional[list] = None) 
     raise_error("value_not_json_safe")
 
 
+@dataclass(frozen=True)
+class _FrozenJsonList:
+    __slots__ = ("items",)
+    items: Tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class _FrozenJsonDict:
+    __slots__ = ("items",)
+    items: Tuple[Tuple[str, Any], ...]
+
+
+def _freeze_checked_json(value: Any) -> Any:
+    if type(value) is list:
+        return _FrozenJsonList(tuple(_freeze_checked_json(item) for item in value))
+    if type(value) is dict:
+        return _FrozenJsonDict(
+            tuple(sorted((key, _freeze_checked_json(item)) for key, item in value.items()))
+        )
+    return value
+
+
+def _thaw_json_value(value: Any) -> Any:
+    if type(value) is _FrozenJsonList:
+        return [_thaw_json_value(item) for item in value.items]
+    if type(value) is _FrozenJsonDict:
+        return {key: _thaw_json_value(item) for key, item in value.items}
+    return value
+
+
 def json_mapping(value: Any, *, code: str = "invalid_parameter", max_items: int = 64) -> Tuple:
     """Validate a bounded mapping and return its sorted item tuple."""
     if type(value) is not dict:
@@ -206,3 +237,18 @@ def json_mapping(value: Any, *, code: str = "invalid_parameter", max_items: int 
             raise_error("secret_field_rejected")
         items.append((key, check_json_value(item, 0, budget)))
     return tuple(sorted(items))
+
+
+def freeze_json_mapping(
+    value: Any, *, code: str = "invalid_parameter", max_items: int = 64
+) -> _FrozenJsonDict:
+    validated = json_mapping(value, code=code, max_items=max_items)
+    return _FrozenJsonDict(
+        tuple((key, _freeze_checked_json(item)) for key, item in validated)
+    )
+
+
+def thaw_json_mapping(value: Any) -> Dict[str, Any]:
+    if type(value) is _FrozenJsonDict:
+        return {key: _thaw_json_value(item) for key, item in value.items}
+    return dict(value)

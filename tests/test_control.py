@@ -255,3 +255,41 @@ def test_control_request_spec_mapping_is_serializable():
     assert mapping["action"] == "resume"
     assert mapping["minimum_role"] == "operator"
     assert json.dumps(mapping, sort_keys=True)
+
+
+def test_control_request_deep_immutability_and_direct_bool_guard():
+    source_params = {"nested": ["a", "b"], "pairs": [["k", 1]], "map": {"v": 10}}
+    req = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters=source_params,
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    source_params["nested"].append("mutated_source")
+    view = req.parameters
+    view["nested"].append("mutated_view")
+    view["pairs"][0].append("mutated_pair")
+    exported = req.to_mapping()
+    exported["parameters"]["map"]["v"] = 999
+
+    assert req.parameters == {"nested": ["a", "b"], "pairs": [["k", 1]], "map": {"v": 10}}
+    assert req.to_mapping()["parameters"] == {
+        "nested": ["a", "b"],
+        "pairs": [["k", 1]],
+        "map": {"v": 10},
+    }
+    assert json.dumps(req.parameters, sort_keys=True)
+
+    for bad_all_units in (1, 0, "yes", None):
+        assert (
+            _code(
+                ControlRequest,
+                ControlOperation.UNIT_START,
+                unit_name=None,
+                command_id=COMMAND_ID,
+                reason="go",
+                all_units=bad_all_units,
+            )
+            == "invalid_parameter"
+        )

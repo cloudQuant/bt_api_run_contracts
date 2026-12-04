@@ -7,10 +7,13 @@ from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
 from ._validate import (
+    MAX_INTEGER,
+    _FrozenJsonDict,
     bounded_text,
     canonical_uuid,
-    json_mapping,
+    freeze_json_mapping,
     raise_error,
+    thaw_json_mapping,
     utc_text,
 )
 from .errors import RESULT_CODES, RuntimeContractError
@@ -50,6 +53,7 @@ WRITE_ACTIONS = frozenset(
 _ALL_TARGET_ACTIONS = frozenset(
     {CommandAction.STOP, CommandAction.STATUS, CommandAction.AUDIT}
 )
+MAX_COMMAND_STEPS = 256
 
 
 class CommandStatus(str, Enum):
@@ -103,6 +107,12 @@ class RuntimeCommand:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("RuntimeCommand cannot be subclassed")
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name == "parameters" and type(value) is _FrozenJsonDict:
+            return thaw_json_mapping(value)
+        return value
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "command_id", canonical_uuid(self.command_id))
         if type(self.action) is not CommandAction:
@@ -120,7 +130,7 @@ class RuntimeCommand:
             bounded_text(self.reason, code="invalid_reason", max_length=256, max_bytes=512)
         else:
             bounded_text(self.reason, code="invalid_reason", allow_empty=True)
-        object.__setattr__(self, "parameters", dict(json_mapping(self.parameters)))
+        object.__setattr__(self, "parameters", freeze_json_mapping(self.parameters))
         if self.status is not None and type(self.status) is not CommandStatus:
             raise_error("invalid_command")
 
@@ -133,7 +143,7 @@ class RuntimeCommand:
             "actor": self.actor,
             "client": self.client.value,
             "requested_at_utc": self.requested_at_utc,
-            "parameters": dict(self.parameters),
+            "parameters": self.parameters,
             "status": None if self.status is None else self.status.value,
         }
 
@@ -188,18 +198,24 @@ class CommandStep:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("CommandStep cannot be subclassed")
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name == "detail" and type(value) is _FrozenJsonDict:
+            return thaw_json_mapping(value)
+        return value
+
     def __post_init__(self) -> None:
         bounded_text(self.name, code="invalid_type", max_length=64, max_bytes=128)
         _result_code(self.code)
         utc_text(self.at_utc)
-        object.__setattr__(self, "detail", dict(json_mapping(self.detail)))
+        object.__setattr__(self, "detail", freeze_json_mapping(self.detail))
 
     def to_mapping(self) -> Dict[str, Any]:
         return {
             "name": self.name,
             "code": self.code,
             "at_utc": self.at_utc,
-            "detail": dict(self.detail),
+            "detail": self.detail,
         }
 
     @classmethod
@@ -228,6 +244,12 @@ class CommandOutcome:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("CommandOutcome cannot be subclassed")
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name == "detail" and type(value) is _FrozenJsonDict:
+            return thaw_json_mapping(value)
+        return value
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "command_id", canonical_uuid(self.command_id))
         if type(self.action) is not CommandAction:
@@ -238,7 +260,11 @@ class CommandOutcome:
         _result_code(self.code)
         if type(self.state) is not UnitState:
             raise_error("invalid_state")
-        object.__setattr__(self, "detail", dict(json_mapping(self.detail)))
+        object.__setattr__(self, "detail", freeze_json_mapping(self.detail))
+        if type(self.steps) not in (tuple, list):
+            raise_error("invalid_type")
+        if len(self.steps) > MAX_COMMAND_STEPS:
+            raise_error("invalid_command")
         steps = tuple(self.steps)
         for step in steps:
             if type(step) is not CommandStep:
@@ -253,7 +279,7 @@ class CommandOutcome:
             "status": self.status.value,
             "code": self.code,
             "state": self.state.value,
-            "detail": dict(self.detail),
+            "detail": self.detail,
             "steps": [step.to_mapping() for step in self.steps],
         }
 
@@ -280,7 +306,7 @@ class CommandOutcome:
         except (ValueError, TypeError):
             raise_error("invalid_command")
         steps = raw["steps"]
-        if type(steps) is not list:
+        if type(steps) is not list or len(steps) > MAX_COMMAND_STEPS:
             raise_error("invalid_command")
         return cls(
             command_id=raw["command_id"],
@@ -324,8 +350,14 @@ class RuntimeEvent:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("RuntimeEvent cannot be subclassed")
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if name == "detail" and type(value) is _FrozenJsonDict:
+            return thaw_json_mapping(value)
+        return value
+
     def __post_init__(self) -> None:
-        if type(self.sequence) is not int or self.sequence < 0:
+        if type(self.sequence) is not int or self.sequence < 0 or self.sequence > MAX_INTEGER:
             raise_error("invalid_event")
         if type(self.kind) is not EventKind:
             raise_error("invalid_event")
@@ -338,7 +370,9 @@ class RuntimeEvent:
                 raise_error("invalid_event")
         utc_text(self.at_utc)
         _optional_result_code(self.code)
-        object.__setattr__(self, "detail", dict(json_mapping(self.detail, code="invalid_event")))
+        object.__setattr__(
+            self, "detail", freeze_json_mapping(self.detail, code="invalid_event")
+        )
 
     def to_mapping(self) -> Dict[str, Any]:
         return {
@@ -348,7 +382,7 @@ class RuntimeEvent:
             "command_id": self.command_id,
             "at_utc": self.at_utc,
             "code": self.code,
-            "detail": dict(self.detail),
+            "detail": self.detail,
         }
 
     @classmethod
