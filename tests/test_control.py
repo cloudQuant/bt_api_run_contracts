@@ -10,6 +10,8 @@ from bt_api_run_contracts import (
     CONTROL_OPERATION_NAMES,
     CONTROL_OPERATIONS,
     CONTROL_REQUEST_SCHEMA,
+    MAX_CONTROL_CONFIRMATION_BYTES,
+    MAX_CONTROL_CONFIRMATION_LENGTH,
     MAX_CONTROL_PARAMETERS,
     MAX_CONTROL_REQUEST_BYTES,
     ControlOperation,
@@ -191,7 +193,14 @@ def test_writes_require_reason_and_a_client_command_id():
 
 
 def test_confirmation_and_parameter_bounds_are_enforced():
+    assert MAX_CONTROL_CONFIRMATION_LENGTH == 256
+    assert MAX_CONTROL_CONFIRMATION_BYTES == 512
+    cjk_confirm = "确" * 100
+    assert ControlRequest.from_mapping(_request(confirm=cjk_confirm)).confirm == cjk_confirm
     assert _code(ControlRequest.from_mapping, _request(confirm="x" * 257)) == (
+        "invalid_parameter"
+    )
+    assert _code(ControlRequest.from_mapping, _request(confirm="确" * 171)) == (
         "invalid_parameter"
     )
     too_many = {"p{}".format(index): index for index in range(MAX_CONTROL_PARAMETERS + 1)}

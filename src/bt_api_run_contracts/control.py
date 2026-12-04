@@ -45,6 +45,7 @@ MAX_CONTROL_PARAMETERS = 32
 MAX_CONTROL_REASON_LENGTH = 256
 MAX_CONTROL_REASON_BYTES = 512
 MAX_CONTROL_CONFIRMATION_LENGTH = 256
+MAX_CONTROL_CONFIRMATION_BYTES = 512
 MAX_CONTROL_UNIT_NAME_LENGTH = 64
 
 
@@ -245,10 +246,6 @@ _REQUEST_FIELDS = frozenset(
 )
 
 
-def _bounded_optional_text(value: Any, *, code: str, max_length: int, max_bytes: int) -> str:
-    return bounded_text(value, code=code, max_length=max_length, max_bytes=max_bytes)
-
-
 @dataclass(frozen=True, repr=False)
 class ControlRequest:
     """One client request.  It carries no identity and no role."""
@@ -305,11 +302,11 @@ class ControlRequest:
             object.__setattr__(
                 self,
                 "confirm",
-                _bounded_optional_text(
+                bounded_text(
                     self.confirm,
                     code="invalid_parameter",
                     max_length=MAX_CONTROL_CONFIRMATION_LENGTH,
-                    max_bytes=MAX_CONTROL_CONFIRMATION_LENGTH,
+                    max_bytes=MAX_CONTROL_CONFIRMATION_BYTES,
                 ),
             )
         object.__setattr__(
@@ -460,6 +457,7 @@ __all__ = [
     "CONTROL_OPERATIONS",
     "CONTROL_OPERATION_NAMES",
     "CONTROL_REQUEST_SCHEMA",
+    "MAX_CONTROL_CONFIRMATION_BYTES",
     "MAX_CONTROL_CONFIRMATION_LENGTH",
     "MAX_CONTROL_PARAMETERS",
     "MAX_CONTROL_REASON_BYTES",
