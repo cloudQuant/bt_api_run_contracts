@@ -750,6 +750,15 @@ class ParseConfigTests(unittest.TestCase):
         self.assertIsNone(caught.exception.__context__)
         self.assertIsNone(caught.exception.__cause__)
 
+        import copy
+        import pickle
+
+        err = RunConfigError("duplicate_key")
+        for restored in (pickle.loads(pickle.dumps(err)), copy.copy(err), copy.deepcopy(err)):
+            self.assertEqual(restored.code, "duplicate_key")
+            self.assertEqual(str(restored), str(err))
+        self.assertEqual(RunConfigError(["unhashable"]).code, "invalid_schema")  # type: ignore[arg-type]
+
 
 if __name__ == "__main__":
     unittest.main()

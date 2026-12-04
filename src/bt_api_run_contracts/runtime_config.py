@@ -145,22 +145,10 @@ class StopConfig:
     drain_timeout_s: Optional[float] = None
 
     def __post_init__(self) -> None:
-        for name in ("graceful_timeout_s", "kill_timeout_s"):
-            value = getattr(self, name)
-            if (
-                type(value) is bool
-                or type(value) not in (int, float)
-                or not 0.0 < float(value) <= 86400.0
-            ):
-                raise_error("invalid_timeout")
+        object.__setattr__(self, "graceful_timeout_s", positive_timeout(self.graceful_timeout_s))
+        object.__setattr__(self, "kill_timeout_s", positive_timeout(self.kill_timeout_s))
         if self.drain_timeout_s is not None:
-            value = self.drain_timeout_s
-            if (
-                type(value) is bool
-                or type(value) not in (int, float)
-                or not 0.0 < float(value) <= 86400.0
-            ):
-                raise_error("invalid_timeout")
+            object.__setattr__(self, "drain_timeout_s", positive_timeout(self.drain_timeout_s))
 
 
 def _validate_abs_path(value: Any, *, code: str = "invalid_path") -> str:
@@ -427,6 +415,8 @@ class ValidatedRuntimeConfig:
             directories.add(key)
 
     def unit(self, name: str) -> UnitConfig:
+        if type(name) is not str:
+            raise_error("unit_not_found")
         for unit in self.units:
             if unit.name == name:
                 return unit

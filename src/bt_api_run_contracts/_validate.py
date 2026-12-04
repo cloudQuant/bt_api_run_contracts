@@ -116,7 +116,10 @@ def is_uuid4(value: Any) -> bool:
 def finite_number(value: Any, *, code: str = "invalid_type") -> float:
     if type(value) is bool or type(value) not in (int, float):
         raise_error(code)
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise RuntimeContractError(code) from None
     if not math.isfinite(number):
         raise_error(code)
     return number

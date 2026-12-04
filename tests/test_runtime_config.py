@@ -758,3 +758,49 @@ def test_entry_containment_follows_platform_case_semantics_on_windows_and_posix(
     with pytest.raises(RuntimeContractError) as posix_case:
         _resolve_entry("/opt/bt/Strategies/alpha/run.py", posix_root, path_module=posixpath)
     assert posix_case.value.code == "path_escape"
+
+
+def test_huge_int_timeouts_unit_lookup_and_error_serialization_stay_finite():
+    import copy
+    import pickle
+
+    huge_int = str(10 ** 400)
+    unit = _unit_yaml()
+    unit_huge = "\n".join(
+        "    start_timeout_s: {}".format(huge_int)
+        if line.strip().startswith("start_timeout_s:")
+        else line
+        for line in unit.splitlines()
+    )
+    assert _code(_config(unit_huge)) == "invalid_timeout"
+
+    for kwargs in (
+        {"graceful_timeout_s": 10 ** 400, "kill_timeout_s": 1.0},
+        {"graceful_timeout_s": 1.0, "kill_timeout_s": 10 ** 400},
+        {"graceful_timeout_s": 1.0, "kill_timeout_s": 1.0, "drain_timeout_s": 10 ** 400},
+        {"graceful_timeout_s": 86400.1, "kill_timeout_s": 1.0},
+    ):
+        with pytest.raises(RuntimeContractError) as stop_err:
+            StopConfig(**kwargs)
+        assert stop_err.value.code == "invalid_timeout"
+
+    assert StopConfig(86400, 1).graceful_timeout_s == 86400.0
+
+    config = _parse(_config(_unit_yaml()))
+    assert config.unit("rb_ma_direct").name == "rb_ma_direct"
+    for missing_name in ("missing_unit", 123):
+        with pytest.raises(RuntimeContractError) as missing_err:
+            config.unit(missing_name)  # type: ignore[arg-type]
+        assert missing_err.value.code == "unit_not_found"
+        assert "not found" in str(missing_err.value)
+
+    err = RuntimeContractError(
+        "credential_channel_decision_pending",
+        blockers=("credential_channel_decision_pending", "unregistered-secret-text"),
+    )
+    assert err.blockers == ("credential_channel_decision_pending",)
+    for restored in (pickle.loads(pickle.dumps(err)), copy.copy(err), copy.deepcopy(err)):
+        assert restored.code == err.code
+        assert restored.blockers == err.blockers
+        assert str(restored) == str(err)
+    assert RuntimeContractError(["unhashable"]).code == "runtime_contract_invalid"  # type: ignore[arg-type]

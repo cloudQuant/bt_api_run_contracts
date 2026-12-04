@@ -295,3 +295,15 @@ def test_events_are_bounded_secret_free_and_finite():
             detail={},
         )
     assert caught.value.code == "unknown_result_code"
+
+    with pytest.raises(RuntimeContractError) as bad_state:
+        CommandOutcome(
+            command_id=_uuid(),
+            action=CommandAction.STOP,
+            unit_name="u",
+            status=CommandStatus.APPLIED,
+            code="stopped",
+            state="STOPPED",  # type: ignore[arg-type]
+        )
+    assert bad_state.value.code == "invalid_state"
+    assert "unit state" in str(bad_state.value).lower()

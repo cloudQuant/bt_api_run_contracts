@@ -80,10 +80,13 @@ class RunConfigError(ValueError):
     """A sanitized configuration error with a stable, non-sensitive code."""
 
     def __init__(self, code: str) -> None:
-        if code not in _MESSAGES:
+        if type(code) is not str or code not in _MESSAGES:
             code = "invalid_schema"
         self.code = code
         super().__init__(_MESSAGES[code])
+
+    def __reduce__(self):
+        return (self.__class__, (self.code,))
 
 
 #: Finite vocabulary for the iteration-66 runtime supervision contract.  Any
@@ -138,6 +141,7 @@ RUNTIME_ERROR_CODES = frozenset(
         "duplicate_unit_name",
         "duplicate_strategy_dir",
         "duplicate_operator",
+        "unit_not_found",
         "credential_channel_decision_pending",
         # open user decisions are reported, never guessed
         "control_transport_decision_pending",
@@ -156,6 +160,7 @@ RUNTIME_ERROR_CODES = frozenset(
         "value_not_json_safe",
         "invalid_event",
         "unknown_result_code",
+        "invalid_state",
         # state machine / summaries
         "invalid_state_transition",
         "invalid_summary",
@@ -316,6 +321,7 @@ _RUNTIME_MESSAGES: Dict[str, str] = {
     "duplicate_unit_name": "Two units share a name.",
     "duplicate_strategy_dir": "Two units point to the same strategy directory.",
     "duplicate_operator": "Two operators share a name.",
+    "unit_not_found": "The requested runtime unit was not found.",
     "credential_channel_decision_pending": "D66-11 credential delivery is not frozen.",
     "control_transport_decision_pending": "D66-03 control transport is not frozen.",
     "identity_mechanism_decision_pending": "D66-03/D66-14 identity is not frozen.",
@@ -332,18 +338,28 @@ _RUNTIME_MESSAGES: Dict[str, str] = {
     "value_not_json_safe": "Runtime details must be bounded pure JSON values.",
     "invalid_event": "The runtime event is invalid.",
     "unknown_result_code": "The result code is outside the finite vocabulary.",
+    "invalid_state": "The unit state is invalid.",
     "invalid_state_transition": "The unit state transition is not allowed.",
     "invalid_summary": "The final run summary is invalid.",
     "summary_identity_mismatch": "The final summary does not match this run.",
 }
 
 
+def _rebuild_runtime_contract_error(code: str, blockers: tuple) -> "RuntimeContractError":
+    return RuntimeContractError(code, blockers=blockers)
+
+
 class RuntimeContractError(ValueError):
     """A sanitized runtime-contract error with a stable, finite code."""
 
     def __init__(self, code: str, *, blockers: tuple = ()) -> None:
-        if code not in RUNTIME_ERROR_CODES:
+        if type(code) is not str or code not in RUNTIME_ERROR_CODES:
             code = "runtime_contract_invalid"
         self.code = code
-        self.blockers = tuple(blockers)
+        self.blockers = tuple(
+            item for item in blockers if type(item) is str and item in RUNTIME_ERROR_CODES
+        )
         super().__init__(_RUNTIME_MESSAGES[code])
+
+    def __reduce__(self):
+        return (_rebuild_runtime_contract_error, (self.code, self.blockers))
