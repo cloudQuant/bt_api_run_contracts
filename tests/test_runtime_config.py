@@ -14,6 +14,8 @@ import pytest
 
 from bt_api_run_contracts import (
     AccessMode,
+    ApiConfig,
+    HTTP_JSON_LOOPBACK_BINDS,
     MAX_CONFIG_BYTES,
     MAX_RUNTIME_CONFIG_BYTES,
     OperatorRole,
@@ -201,7 +203,8 @@ def test_non_local_bindings_are_refused():
 
 
 def test_loopback_addresses_and_local_sockets_are_accepted():
-    for bind in ("127.0.0.1", "127.5.2.1", "::1", "localhost"):
+    assert HTTP_JSON_LOOPBACK_BINDS == frozenset({"127.0.0.1", "::1"})
+    for bind in ("127.0.0.1", "::1"):
         api = {
             "transport": "http_json",
             "bind": bind,
@@ -210,13 +213,45 @@ def test_loopback_addresses_and_local_sockets_are_accepted():
         }
         config = _parse(_config(_unit_yaml(), api=api))
         assert config.api.bind == bind
-    api = {
-        "transport": "local_socket",
-        "bind": "/tmp/bt-runtime.sock",
-        "port": 8765,
-        "identity_mechanism": "subject_token",
-    }
-    assert _parse(_config(_unit_yaml(), api=api)).api.bind == "/tmp/bt-runtime.sock"
+
+    for rejected_http_bind in (
+        "localhost",
+        "127.5.2.1",
+        "/tmp/bt-runtime.sock",
+        r"\\.\pipe\bt-runtime",
+        "::1%lo0",
+        "::ffff:127.0.0.1",
+        "//host.invalid/share",
+    ):
+        with pytest.raises(RuntimeContractError) as caught:
+            ApiConfig("http_json", rejected_http_bind, 8765, "subject_token")
+        assert caught.value.code == "non_loopback_bind", rejected_http_bind
+
+    for local_bind in (
+        "/tmp/bt-runtime.sock",
+        r"\\.\pipe\bt-runtime",
+        r"\\?\pipe\bt_runtime.v1",
+        "127.5.2.1",
+        "localhost",
+    ):
+        cfg = ApiConfig("local_socket", local_bind, 8765, "subject_token")
+        assert cfg.bind == local_bind
+
+    for non_local_socket_bind in (
+        "//host.invalid/share",
+        "/",
+        "/tmp/../bt-runtime.sock",
+        r"\\192.168.1.10\pipe\bt-runtime",
+        "\\\\.\\pipe\\",
+        r"\\.\pipe\nested\bt",
+    ):
+        with pytest.raises(RuntimeContractError) as caught:
+            ApiConfig("local_socket", non_local_socket_bind, 8765, "subject_token")
+        assert caught.value.code == "non_loopback_bind", non_local_socket_bind
+
+    with pytest.raises(RuntimeContractError) as unhashable_transport:
+        ApiConfig(["http_json"], "127.0.0.1", 8765, "subject_token")  # type: ignore[arg-type]
+    assert unhashable_transport.value.code == "invalid_transport"
 
 
 @pytest.mark.parametrize(

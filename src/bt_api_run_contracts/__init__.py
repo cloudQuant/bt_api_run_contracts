@@ -37,6 +37,7 @@ from .identity import (
     UnitIdentity,
 )
 from .runtime_config import (
+    HTTP_JSON_LOOPBACK_BINDS,
     MAX_RUNTIME_CONFIG_BYTES,
     RUNTIME_CONFIG_SCHEMA,
     SUPPORTED_CONTROL_TRANSPORTS,
@@ -130,6 +131,7 @@ __all__ = [
     "EventKind",
     "FinalSummary",
     "GatewayConfig",
+    "HTTP_JSON_LOOPBACK_BINDS",
     "IdentityState",
     "IdentityRead",
     "IdentityReader",

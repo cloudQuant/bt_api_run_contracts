@@ -40,12 +40,14 @@ _TRANSPORTS = frozenset({"http_json", "service_host", "local_socket"})
 #: loopback HTTP/JSON.  The remaining transports stay parseable so an operator
 #: keeps a finite error for them, but they are not served.
 SUPPORTED_CONTROL_TRANSPORTS = frozenset({"http_json"})
+HTTP_JSON_LOOPBACK_BINDS = frozenset({"127.0.0.1", "::1"})
 #: D66-14 option a with the D66-03 token file: a per-subject bearer token
 #: authenticates, the configured operator supplies the role and unit scope.
 SUPPORTED_IDENTITY_MECHANISMS = frozenset({"subject_token"})
 _SERVICE_KINDS = frozenset({"gateway", "risk", "execution", "monitor"})
 _ENV_SYNTAX = re.compile(r"%[^%]+%")
 _UNIT_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_LOCAL_NAMED_PIPE = re.compile(r"^\\\\[.?]\\pipe\\[A-Za-z0-9_.-]{1,128}$", re.IGNORECASE)
 
 _TOP_LEVEL_FIELDS = frozenset({"schema", "home", "api", "operators", "monitor_events", "units"})
 _API_FIELDS = frozenset({"transport", "bind", "port", "identity_mechanism"})
@@ -101,10 +103,10 @@ class ApiConfig:
     identity_mechanism: str
 
     def __post_init__(self) -> None:
-        if self.transport not in _TRANSPORTS:
+        if type(self.transport) is not str or self.transport not in _TRANSPORTS:
             raise_error("invalid_transport")
         bounded_text(self.bind, code="non_loopback_bind", max_length=256, max_bytes=512)
-        if not _is_local_bind(self.bind):
+        if not _is_valid_transport_bind(self.transport, self.bind):
             raise_error("non_loopback_bind")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise_error("invalid_port")
@@ -389,14 +391,24 @@ class ValidatedRuntimeConfig:
 def _is_local_bind(value: str) -> bool:
     if value == "localhost":
         return True
-    if value.startswith("/"):
+    if value.startswith("/") and not value.startswith("//"):
+        parts = value.split("/")
+        return value != "/" and ".." not in parts
+    if _LOCAL_NAMED_PIPE.fullmatch(value) is not None:
         return True
-    if value.startswith("\\\\") and "pipe" in value.lower():
-        return True
+    if "%" in value:
+        return False
     try:
-        return ipaddress.ip_address(value).is_loopback
+        address = ipaddress.ip_address(value)
     except ValueError:
         return False
+    return address.is_loopback and getattr(address, "ipv4_mapped", None) is None
+
+
+def _is_valid_transport_bind(transport: str, value: str) -> bool:
+    if transport == "http_json":
+        return value in HTTP_JSON_LOOPBACK_BINDS
+    return _is_local_bind(value)
 
 
 def _resolve_relative(value: Any, base_dir: str, *, code: str = "invalid_path") -> str:
