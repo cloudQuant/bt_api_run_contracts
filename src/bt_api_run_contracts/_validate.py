@@ -21,9 +21,12 @@ MAX_INTEGER = 2 ** 63 - 1
 
 _TOKEN = re.compile(r"^[a-z][a-z0-9_:-]{0,63}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_UTC_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}")
+_SECRET_SEPARATOR = re.compile(r"[-.\s]+")
 _SECRET_MARKERS = (
     "password",
     "passwd",
+    "passphrase",
     "secret",
     "token",
     "credential",
@@ -31,6 +34,7 @@ _SECRET_MARKERS = (
     "api_key",
     "apikey",
     "private_key",
+    "privatekey",
 )
 
 
@@ -79,15 +83,17 @@ def env_name(value: Any) -> str:
     return value
 
 
-def utc_text(value: Any) -> str:
-    value = bounded_text(value, code="invalid_type", max_length=64, max_bytes=64)
-    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+def utc_text(value: Any, *, code: str = "invalid_type") -> str:
+    value = bounded_text(value, code=code, max_length=64, max_bytes=64)
+    if _UTC_DATE_PREFIX.match(value) is None:
+        raise_error(code)
+    text = value[:-1] + "+00:00" if value[-1] in ("Z", "z") else value
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
-        raise_error("invalid_type")
+        raise_error(code)
     if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
-        raise_error("invalid_type")
+        raise_error(code)
     return value
 
 
@@ -134,7 +140,8 @@ def positive_timeout(value: Any) -> float:
 
 def _contains_secret_marker(name: str) -> bool:
     lowered = name.lower()
-    return any(marker in lowered for marker in _SECRET_MARKERS)
+    normalized = _SECRET_SEPARATOR.sub("_", lowered)
+    return any(marker in lowered or marker in normalized for marker in _SECRET_MARKERS)
 
 
 def check_json_value(value: Any, depth: int = 0, budget: Optional[list] = None) -> Any:
@@ -189,6 +196,7 @@ def json_mapping(value: Any, *, code: str = "invalid_parameter", max_items: int 
         raise_error(code)
     if len(value) > max_items:
         raise_error(code)
+    budget = [0]
     items = []
     for key, item in value.items():
         if type(key) is not str:
@@ -196,5 +204,5 @@ def json_mapping(value: Any, *, code: str = "invalid_parameter", max_items: int 
         bounded_text(key, code=code, max_length=128, max_bytes=256)
         if _contains_secret_marker(key):
             raise_error("secret_field_rejected")
-        items.append((key, check_json_value(item)))
+        items.append((key, check_json_value(item, 0, budget)))
     return tuple(sorted(items))

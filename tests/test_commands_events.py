@@ -172,6 +172,32 @@ def test_command_mapping_rejects_unknown_fields_and_non_utc_times():
         )
     assert caught.value.code == "invalid_type"
 
+    for bad_utc in ("2026-11-15Q10:00:00+00:00", "2026-11-15 10:00:00+00:00", "20261115T100000Z"):
+        with pytest.raises(RuntimeContractError) as caught_sep:
+            RuntimeCommand(
+                command_id=_uuid(),
+                action=CommandAction.START,
+                unit_name="u",
+                reason="r",
+                actor="a",
+                client=ClientType.CLI,
+                requested_at_utc=bad_utc,
+            )
+        assert caught_sep.value.code == "invalid_type"
+
+    assert (
+        RuntimeCommand(
+            command_id=_uuid(),
+            action=CommandAction.START,
+            unit_name="u",
+            reason="r",
+            actor="a",
+            client=ClientType.CLI,
+            requested_at_utc="2026-11-15T10:00:00Z",
+        ).requested_at_utc
+        == "2026-11-15T10:00:00Z"
+    )
+
 
 def test_result_codes_are_finite_and_outcomes_refuse_invented_codes():
     assert "started" in RESULT_CODES

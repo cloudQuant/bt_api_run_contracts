@@ -16,6 +16,7 @@ from the credential by the runtime, and the payload cannot name a role.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
@@ -367,6 +368,13 @@ def _reject_json_constant(value: str) -> None:
     raise_error("value_not_json_safe")
 
 
+def _parse_finite_json_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise_error("value_not_json_safe")
+    return number
+
+
 def _pairs_without_duplicates(pairs: Tuple[Tuple[str, Any], ...]) -> Dict[str, Any]:
     result: Dict[str, Any] = {}
     for key, value in pairs:
@@ -388,6 +396,8 @@ def parse_control_request(data: Any) -> ControlRequest:
         except UnicodeDecodeError:
             raise_error("invalid_utf8")
     elif type(data) is str:
+        if len(data) > MAX_CONTROL_REQUEST_BYTES:
+            raise_error("input_too_large")
         try:
             encoded = data.encode("utf-8", "strict")
         except UnicodeEncodeError:
@@ -400,6 +410,7 @@ def parse_control_request(data: Any) -> ControlRequest:
     try:
         raw = json.loads(
             text,
+            parse_float=_parse_finite_json_float,
             parse_constant=_reject_json_constant,
             object_pairs_hook=_pairs_without_duplicates,
         )

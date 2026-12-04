@@ -200,6 +200,16 @@ def test_confirmation_and_parameter_bounds_are_enforced():
     assert _code(
         ControlRequest.from_mapping, _request(parameters={"nested": {"api_key": "x"}})
     ) == "secret_field_rejected"
+    for secret_key in ("api-key", "X-API-Key", "private-key", "privateKey", "passphrase"):
+        assert (
+            _code(ControlRequest.from_mapping, _request(parameters={secret_key: "x"}))
+            == "secret_field_rejected"
+        )
+    over_budget = {"k{}".format(index): list(range(30)) for index in range(10)}
+    assert (
+        _code(ControlRequest.from_mapping, _request(parameters=over_budget))
+        == "value_not_json_safe"
+    )
     assert _code(ControlRequest.from_mapping, _request(parameters={"bad": {1, 2}})) == (
         "value_not_json_safe"
     )
@@ -222,6 +232,9 @@ def test_json_parsing_rejects_duplicates_constants_and_oversized_bodies():
     assert _code(parse_control_request, b"x" * (MAX_CONTROL_REQUEST_BYTES + 1)) == (
         "input_too_large"
     )
+    assert _code(parse_control_request, "x" * (MAX_CONTROL_REQUEST_BYTES + 1)) == (
+        "input_too_large"
+    )
     duplicate = '{"schema": "%s", "schema": "%s"}' % (
         CONTROL_REQUEST_SCHEMA,
         CONTROL_REQUEST_SCHEMA,
@@ -229,6 +242,10 @@ def test_json_parsing_rejects_duplicates_constants_and_oversized_bodies():
     assert _code(parse_control_request, duplicate) == "duplicate_key"
     constant = json.dumps(_request()).replace('"parameters": {}', '"parameters": {"n": NaN}')
     assert _code(parse_control_request, constant) == "value_not_json_safe"
+    overflow_float = json.dumps(_request()).replace(
+        '"all_units": false', '"all_units": 1e500'
+    )
+    assert _code(parse_control_request, overflow_float) == "value_not_json_safe"
     assert _code(parse_control_request, 42) == "invalid_command"
 
 
