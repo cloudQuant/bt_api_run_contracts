@@ -8,7 +8,10 @@ and records every still-open D66 decision as a finite readiness blocker.
 
 from __future__ import annotations
 
+import json
+import ntpath
 import os
+import posixpath
 
 import pytest
 
@@ -39,6 +42,7 @@ from bt_api_run_contracts import (
 # is root-relative (no drive), which os.path.join treats differently from the
 # product's abspath-based resolution; abspath keeps both sides consistent.
 BASE_DIR = os.path.abspath("/opt/bt-runtime/configs")
+DEFAULT_PYTHON = os.path.abspath("/usr/bin/python3")
 
 
 def _unit_yaml(**overrides):
@@ -47,7 +51,7 @@ def _unit_yaml(**overrides):
         "kind": "strategy",
         "dir": "../examples/007/rb_ma_direct",
         "entry": "run.py",
-        "python": "/usr/bin/python3",
+        "python": DEFAULT_PYTHON,
         "args": ["--config", "config.yaml", "--run-seconds", "0"],
         "env_file": "../secrets/simnow.env",
         "access": "direct",
@@ -63,14 +67,19 @@ def _unit_yaml(**overrides):
             continue
         if key == "args":
             lines.append(
-                "    args: [{}]".format(", ".join('"{}"'.format(item) for item in value))
+                "    args: [{}]".format(", ".join(json.dumps(item) for item in value))
             )
         elif key in ("stop", "restart", "gateway"):
             lines.append("    {}:".format(key))
             for nested_key, nested_value in value.items():
-                lines.append("      {}: {}".format(nested_key, nested_value))
+                rendered = (
+                    json.dumps(nested_value)
+                    if isinstance(nested_value, str)
+                    else nested_value
+                )
+                lines.append("      {}: {}".format(nested_key, rendered))
         elif isinstance(value, str):
-            lines.append('    {}: "{}"'.format(key, value))
+            lines.append("    {}: {}".format(key, json.dumps(value)))
         else:
             lines.append("    {}: {}".format(key, value))
     return "\n".join(lines)
@@ -90,18 +99,20 @@ def _config(*units, api=None, home="runtime_home", operators=None, monitor=None,
         monitor = False
     lines = [
         "schema: bt_api_runtime/v1",
-        'home: "{}"'.format(home),
+        "home: {}".format(json.dumps(home)),
         "api:",
     ]
     for key, value in api.items():
         lines.append(
-            '  {}: "{}"'.format(key, value) if key == "bind" else "  {}: {}".format(key, value)
+            "  {}: {}".format(key, json.dumps(value))
+            if key == "bind"
+            else "  {}: {}".format(key, value)
         )
     lines.append("operators:")
     for name, role, units_scope in operators:
         lines.append("  - name: {}".format(name))
         lines.append("    role: {}".format(role))
-        lines.append("    units: [{}]".format(", ".join('"{}"'.format(item) for item in units_scope)))
+        lines.append("    units: [{}]".format(", ".join(json.dumps(item) for item in units_scope)))
     lines.append("monitor_events:")
     lines.append("  enabled: {}".format(str(monitor).lower()))
     lines.append("units:")
@@ -711,3 +722,39 @@ def test_unit_and_runtime_dto_roundtrip_and_persistence_validation():
     assert GatewayConfig(os.path.abspath("/opt/gw/../gw_norm")).account_dir == os.path.abspath(
         "/opt/gw_norm"
     )
+
+
+def test_entry_containment_follows_platform_case_semantics_on_windows_and_posix():
+    from bt_api_run_contracts.runtime_config import _resolve_entry
+
+    win_root = r"C:\bt\strategies\alpha"
+    assert (
+        _resolve_entry(r"C:\bt\strategies\alpha\run.py", win_root, path_module=ntpath)
+        == r"C:\bt\strategies\alpha\run.py"
+    )
+    assert (
+        _resolve_entry(r"c:\bt\strategies\alpha\run.py", win_root, path_module=ntpath)
+        == r"c:\bt\strategies\alpha\run.py"
+    )
+    assert (
+        _resolve_entry(r"C:\BT\STRATEGIES\ALPHA\sub\run.py", win_root, path_module=ntpath)
+        == r"C:\BT\STRATEGIES\ALPHA\sub\run.py"
+    )
+    for invalid_win_entry in (
+        r"c:\bt\strategies\alpha",
+        r"C:\bt\strategies\alpha_other\run.py",
+        r"D:\bt\strategies\alpha\run.py",
+        r"..\other\run.py",
+    ):
+        with pytest.raises(RuntimeContractError) as caught:
+            _resolve_entry(invalid_win_entry, win_root, path_module=ntpath)
+        assert caught.value.code == "path_escape", invalid_win_entry
+
+    posix_root = "/opt/bt/strategies/alpha"
+    assert (
+        _resolve_entry("/opt/bt/strategies/alpha/run.py", posix_root, path_module=posixpath)
+        == "/opt/bt/strategies/alpha/run.py"
+    )
+    with pytest.raises(RuntimeContractError) as posix_case:
+        _resolve_entry("/opt/bt/Strategies/alpha/run.py", posix_root, path_module=posixpath)
+    assert posix_case.value.code == "path_escape"

@@ -520,17 +520,20 @@ def _resolve_relative(value: Any, base_dir: str, *, code: str = "invalid_path") 
     return os.path.normpath(os.path.join(base_dir, text))
 
 
-def _resolve_entry(value: Any, strategy_dir: str) -> str:
+def _resolve_entry(value: Any, strategy_dir: str, *, path_module: Any = os.path) -> str:
     text = bounded_text(value, code="invalid_path", max_length=4096, max_bytes=8192)
     if text.startswith("~") or "$" in text or _ENV_SYNTAX.search(text):
         raise_error("invalid_path")
-    candidate = text if os.path.isabs(text) else os.path.join(strategy_dir, text)
-    candidate = os.path.normpath(candidate)
+    norm_strategy = path_module.normpath(strategy_dir)
+    candidate = text if path_module.isabs(text) else path_module.join(norm_strategy, text)
+    candidate = path_module.normpath(candidate)
+    normcase_strategy = path_module.normcase(norm_strategy)
+    normcase_candidate = path_module.normcase(candidate)
     try:
-        common = os.path.commonpath([candidate, strategy_dir])
+        common = path_module.commonpath([normcase_candidate, normcase_strategy])
     except ValueError:
         raise_error("path_escape")
-    if common != os.path.normpath(strategy_dir) or candidate == os.path.normpath(strategy_dir):
+    if common != normcase_strategy or normcase_candidate == normcase_strategy:
         raise_error("path_escape")
     return candidate
 
