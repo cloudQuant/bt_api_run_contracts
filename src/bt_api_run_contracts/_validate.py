@@ -20,7 +20,6 @@ MAX_JSON_ITEMS = 256
 MAX_JSON_STRING = 512
 MAX_INTEGER = 2 ** 63 - 1
 
-_TOKEN = re.compile(r"^[a-z][a-z0-9_:-]{0,63}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _UTC_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}")
 _SECRET_SEPARATOR = re.compile(r"[-.\s]+")
@@ -66,13 +65,6 @@ def bounded_text(
     if len(encoded) > max_bytes:
         raise_error(code)
     if any(_unicode_category(char) == "Cc" for char in value):
-        raise_error(code)
-    return value
-
-
-def token(value: Any, *, code: str = "invalid_name") -> str:
-    value = bounded_text(value, code=code)
-    if _TOKEN.fullmatch(value) is None:
         raise_error(code)
     return value
 

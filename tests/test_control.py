@@ -364,3 +364,8 @@ def test_control_request_equality_preserves_json_types_signed_zero_and_avoids_th
     assert base != neg_zero
     assert base != nested_false_as_zero
     assert base != object()
+    from bt_api_run_contracts import ControlOperationSpec
+
+    for control_cls in (ControlOperationSpec, ControlRequest):
+        with pytest.raises(TypeError):
+            type("SubControl", (control_cls,), {})

@@ -21,7 +21,6 @@ from ._validate import (
     env_name,
     positive_timeout,
     raise_error,
-    token,
 )
 from .errors import RunConfigError, RuntimeContractError
 from .parser import _LoaderFault, _input_text, _load_yaml, _scan_yaml_features
@@ -102,6 +101,9 @@ class ApiConfig:
     port: int
     identity_mechanism: str
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("ApiConfig cannot be subclassed")
+
     def __post_init__(self) -> None:
         if type(self.transport) is not str or self.transport not in _TRANSPORTS:
             raise_error("invalid_transport")
@@ -119,11 +121,14 @@ class OperatorConfig:
     role: OperatorRole
     units: Tuple[str, ...]
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("OperatorConfig cannot be subclassed")
+
     def __post_init__(self) -> None:
         bounded_text(self.name, code="invalid_operator", max_length=64, max_bytes=128)
         if type(self.role) is not OperatorRole:
             raise_error("invalid_role")
-        if type(self.units) is not tuple:
+        if type(self.units) is not tuple or len(self.units) > MAX_UNITS:
             raise_error("invalid_operator")
         for scope in self.units:
             bounded_text(scope, code="invalid_operator", max_length=64, max_bytes=128)
@@ -132,6 +137,9 @@ class OperatorConfig:
 @dataclass(frozen=True, repr=False)
 class MonitorEventsConfig:
     enabled: bool
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("MonitorEventsConfig cannot be subclassed")
 
     def __post_init__(self) -> None:
         if type(self.enabled) is not bool:
@@ -143,6 +151,9 @@ class StopConfig:
     graceful_timeout_s: float
     kill_timeout_s: float
     drain_timeout_s: Optional[float] = None
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("StopConfig cannot be subclassed")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "graceful_timeout_s", positive_timeout(self.graceful_timeout_s))
@@ -164,6 +175,9 @@ def _validate_abs_path(value: Any, *, code: str = "invalid_path") -> str:
 class RestartConfig:
     policy: str = "never"
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("RestartConfig cannot be subclassed")
+
     def __post_init__(self) -> None:
         if type(self.policy) is not str:
             raise_error("invalid_restart_policy")
@@ -176,6 +190,9 @@ class RestartConfig:
 @dataclass(frozen=True, repr=False)
 class GatewayConfig:
     account_dir: str
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("GatewayConfig cannot be subclassed")
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -201,6 +218,9 @@ class UnitConfig:
     env_file: Optional[str] = None
     env_allow: Tuple[str, ...] = ()
     gateway: Optional[GatewayConfig] = None
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("UnitConfig cannot be subclassed")
 
     def __post_init__(self) -> None:
         bounded_text(self.name, code="invalid_name", max_length=64, max_bytes=128)
@@ -373,6 +393,12 @@ class UnitConfig:
         )
 
 
+    def __repr__(self) -> str:
+        return "UnitConfig(name={!r}, kind={!r}, access={!r})".format(
+            self.name, self.kind.value, self.access.value
+        )
+
+
 @dataclass(frozen=True, repr=False)
 class ValidatedRuntimeConfig:
     schema: str
@@ -381,6 +407,9 @@ class ValidatedRuntimeConfig:
     operators: Tuple[OperatorConfig, ...]
     monitor_events: MonitorEventsConfig
     units: Tuple[UnitConfig, ...]
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("ValidatedRuntimeConfig cannot be subclassed")
 
     def __post_init__(self) -> None:
         if type(self.schema) is not str or self.schema != RUNTIME_CONFIG_SCHEMA:
@@ -475,6 +504,11 @@ class ValidatedRuntimeConfig:
             operators=operators,
             monitor_events=monitor_events,
             units=units,
+        )
+
+    def __repr__(self) -> str:
+        return "ValidatedRuntimeConfig(schema={!r}, unit_count={!r})".format(
+            self.schema, len(self.units)
         )
 
 
@@ -594,7 +628,9 @@ def _parse_restart(value: Any) -> RestartConfig:
 
 def _parse_unit(value: Any, base_dir: str) -> UnitConfig:
     raw = _mapping(value, _UNIT_FIELDS, _UNIT_REQUIRED)
-    name = token(raw["name"], code="invalid_name")
+    name = bounded_text(raw["name"], code="invalid_name", max_length=64, max_bytes=128)
+    if _UNIT_NAME.fullmatch(name) is None:
+        raise_error("invalid_name")
     kind_value = raw["kind"]
     if type(kind_value) is not str:
         raise_error("invalid_unit_kind")
@@ -685,7 +721,7 @@ def _parse_operators(value: Any) -> Tuple[OperatorConfig, ...]:
         except ValueError:
             raise_error("invalid_role")
         scopes = raw["units"]
-        if type(scopes) is not list:
+        if type(scopes) is not list or len(scopes) > MAX_UNITS:
             raise_error("invalid_operator")
         scope_items = []
         for scope in scopes:

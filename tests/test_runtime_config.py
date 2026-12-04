@@ -826,3 +826,35 @@ def test_huge_int_timeouts_unit_lookup_and_error_serialization_stay_finite():
         "credential_channel_decision_pending",
         "gateway_control_port_decision_pending",
     )
+
+
+def test_runtime_dtos_forbid_subclassing_redact_repr_and_bound_operator_units():
+    config = _parse(_config(_unit_yaml()))
+    unit = config.units[0]
+    assert "simnow.env" not in repr(unit)
+    assert unit.strategy_dir not in repr(unit)
+    assert repr(unit) == "UnitConfig(name='rb_ma_direct', kind='strategy', access='direct')"
+    assert config.home not in repr(config)
+    assert repr(config) == "ValidatedRuntimeConfig(schema='bt_api_runtime/v1', unit_count=1)"
+
+    for dto_cls in (
+        ApiConfig,
+        OperatorConfig,
+        MonitorEventsConfig,
+        StopConfig,
+        RestartConfig,
+        GatewayConfig,
+        UnitConfig,
+        ValidatedRuntimeConfig,
+    ):
+        with pytest.raises(TypeError):
+            type(f"Sub{dto_cls.__name__}", (dto_cls,), {})
+
+    assert len(OperatorConfig("alice", OperatorRole.OPERATOR, tuple(f"u{i}" for i in range(128))).units) == 128
+    with pytest.raises(RuntimeContractError) as op_over:
+        OperatorConfig("alice", OperatorRole.OPERATOR, tuple(f"u{i}" for i in range(129)))
+    assert op_over.value.code == "invalid_operator"
+    assert (
+        _code(_config(_unit_yaml(), operators=[("alice", "operator", [f"u{i}" for i in range(129)])]))
+        == "invalid_operator"
+    )

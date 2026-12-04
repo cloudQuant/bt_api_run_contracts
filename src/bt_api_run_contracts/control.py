@@ -76,6 +76,9 @@ class ControlOperation(str, Enum):
 @dataclass(frozen=True, repr=False)
 class ControlOperationSpec:
     operation: ControlOperation
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("ControlOperationSpec cannot be subclassed")
     kind: str
     action: Optional[str]
     write: bool
@@ -257,6 +260,9 @@ class ControlRequest:
     reason: str = ""
     confirm: Optional[str] = None
     all_units: bool = False
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("ControlRequest cannot be subclassed")
 
     def __getattribute__(self, name: str) -> Any:
         value = object.__getattribute__(self, name)
