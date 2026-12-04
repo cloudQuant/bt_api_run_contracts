@@ -378,6 +378,20 @@ class ControlRequest:
             all_units=all_units,
         )
 
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not ControlRequest:
+            return False
+        return (
+            self.operation is other.operation
+            and self.unit_name == other.unit_name
+            and self.command_id == other.command_id
+            and self.reason == other.reason
+            and self.confirm == other.confirm
+            and self.all_units is other.all_units
+            and object.__getattribute__(self, "parameters")
+            == object.__getattribute__(other, "parameters")
+        )
+
     def __repr__(self) -> str:
         return "ControlRequest(operation={!r}, unit={!r}, command_id={!r})".format(
             self.operation.value, self.unit_name, self.command_id

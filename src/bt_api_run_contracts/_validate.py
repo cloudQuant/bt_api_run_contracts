@@ -191,26 +191,87 @@ def check_json_value(value: Any, depth: int = 0, budget: Optional[list] = None) 
     raise_error("value_not_json_safe")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _FrozenJsonList:
     __slots__ = ("items",)
     items: Tuple[Any, ...]
 
+    def __eq__(self, other: object) -> bool:
+        return _same_json_value(self, other)
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, eq=False)
 class _FrozenJsonDict:
     __slots__ = ("items",)
     items: Tuple[Tuple[str, Any], ...]
 
+    def __eq__(self, other: object) -> bool:
+        return _same_json_value(self, other)
 
-def _freeze_checked_json(value: Any) -> Any:
-    if type(value) is list:
-        return _FrozenJsonList(tuple(_freeze_checked_json(item) for item in value))
-    if type(value) is dict:
-        return _FrozenJsonDict(
-            tuple(sorted((key, _freeze_checked_json(item)) for key, item in value.items()))
+
+def _same_json_value(left: Any, right: Any) -> bool:
+    if type(left) is not type(right):
+        return False
+    if type(left) is _FrozenJsonList:
+        return len(left.items) == len(right.items) and all(
+            _same_json_value(left_item, right_item)
+            for left_item, right_item in zip(left.items, right.items)
         )
-    return value
+    if type(left) is _FrozenJsonDict:
+        return len(left.items) == len(right.items) and all(
+            left_key == right_key and _same_json_value(left_item, right_item)
+            for (left_key, left_item), (right_key, right_item) in zip(
+                left.items, right.items
+            )
+        )
+    if type(left) is float:
+        return left.hex() == right.hex()
+    return left == right
+
+
+def _freeze_json_value(value: Any, depth: int, budget: list) -> Any:
+    budget[0] += 1
+    if budget[0] > MAX_JSON_ITEMS:
+        raise_error("value_not_json_safe")
+    if value is None or type(value) is bool:
+        return value
+    if type(value) is int:
+        if abs(value) > MAX_INTEGER:
+            raise_error("value_not_json_safe")
+        return value
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise_error("value_not_json_safe")
+        return value
+    if type(value) is str:
+        if not value:
+            return value
+        if len(value) > MAX_JSON_STRING:
+            raise_error("value_not_json_safe")
+        try:
+            value.encode("utf-8", "strict")
+        except UnicodeEncodeError:
+            raise_error("value_not_json_safe")
+        if any(_unicode_category(char) == "Cc" for char in value):
+            raise_error("value_not_json_safe")
+        return value
+    if depth >= MAX_JSON_DEPTH:
+        raise_error("value_not_json_safe")
+    if type(value) in (list, tuple):
+        return _FrozenJsonList(
+            tuple(_freeze_json_value(item, depth + 1, budget) for item in value)
+        )
+    if type(value) is dict:
+        entries = []
+        for key, item in value.items():
+            if type(key) is not str:
+                raise_error("value_not_json_safe")
+            bounded_text(key, code="value_not_json_safe", max_length=128, max_bytes=256)
+            if _contains_secret_marker(key):
+                raise_error("secret_field_rejected")
+            entries.append((key, _freeze_json_value(item, depth + 1, budget)))
+        return _FrozenJsonDict(tuple(sorted(entries)))
+    raise_error("value_not_json_safe")
 
 
 def _thaw_json_value(value: Any) -> Any:
@@ -242,10 +303,20 @@ def json_mapping(value: Any, *, code: str = "invalid_parameter", max_items: int 
 def freeze_json_mapping(
     value: Any, *, code: str = "invalid_parameter", max_items: int = 64
 ) -> _FrozenJsonDict:
-    validated = json_mapping(value, code=code, max_items=max_items)
-    return _FrozenJsonDict(
-        tuple((key, _freeze_checked_json(item)) for key, item in validated)
-    )
+    if type(value) is not dict:
+        raise_error(code)
+    if len(value) > max_items:
+        raise_error(code)
+    budget = [0]
+    entries = []
+    for key, item in value.items():
+        if type(key) is not str:
+            raise_error(code)
+        bounded_text(key, code=code, max_length=128, max_bytes=256)
+        if _contains_secret_marker(key):
+            raise_error("secret_field_rejected")
+        entries.append((key, _freeze_json_value(item, 0, budget)))
+    return _FrozenJsonDict(tuple(sorted(entries)))
 
 
 def thaw_json_mapping(value: Any) -> Dict[str, Any]:

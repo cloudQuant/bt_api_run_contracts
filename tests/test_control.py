@@ -297,3 +297,61 @@ def test_control_request_deep_immutability_and_direct_bool_guard():
             )
             == "invalid_parameter"
         )
+
+
+def test_control_request_equality_preserves_json_types_signed_zero_and_avoids_thaw(monkeypatch):
+    import bt_api_run_contracts.control as control_mod
+
+    base = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"flag": True, "count": 1, "zero": 0.0, "nested": [False, 1.0]},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    same = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"nested": [False, 1.0], "zero": 0.0, "count": 1, "flag": True},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    bool_as_int = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"flag": 1, "count": 1, "zero": 0.0, "nested": [False, 1.0]},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    int_as_float = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"flag": True, "count": 1.0, "zero": 0.0, "nested": [False, 1.0]},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    neg_zero = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"flag": True, "count": 1, "zero": -0.0, "nested": [False, 1.0]},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+    nested_false_as_zero = ControlRequest(
+        operation=ControlOperation.UNIT_START,
+        unit_name="alpha",
+        parameters={"flag": True, "count": 1, "zero": 0.0, "nested": [0, 1.0]},
+        command_id=COMMAND_ID,
+        reason="launch",
+    )
+
+    def _forbid_thaw(_value):
+        raise AssertionError("ControlRequest.__eq__ must not thaw frozen mappings")
+
+    monkeypatch.setattr(control_mod, "thaw_json_mapping", _forbid_thaw)
+    assert base == same
+    assert base != bool_as_int
+    assert base != int_as_float
+    assert base != neg_zero
+    assert base != nested_false_as_zero
+    assert base != object()

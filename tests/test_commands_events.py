@@ -442,3 +442,111 @@ def test_command_and_event_dtos_isolate_nested_mappings_and_bound_steps_sequence
             detail={},
         )
     assert seq_overflow.value.code == "invalid_event"
+
+
+def test_command_step_outcome_and_event_equality_are_type_exact_and_zero_thaw(monkeypatch):
+    import dataclasses
+    import bt_api_run_contracts.commands as commands_mod
+
+    cid = _uuid()
+    cmd_bool = RuntimeCommand(
+        command_id=cid,
+        action=CommandAction.START,
+        unit_name="u",
+        reason="r",
+        actor="alice",
+        client=ClientType.CLI,
+        requested_at_utc="2026-11-15T10:00:00Z",
+        parameters={"force": True, "ratio": 1.0, "zero": 0.0},
+    )
+    cmd_same = dataclasses.replace(cmd_bool)
+    cmd_int = dataclasses.replace(cmd_bool, parameters={"force": 1, "ratio": 1.0, "zero": 0.0})
+    cmd_ratio_int = dataclasses.replace(
+        cmd_bool, parameters={"force": True, "ratio": 1, "zero": 0.0}
+    )
+    cmd_neg_zero = dataclasses.replace(
+        cmd_bool, parameters={"force": True, "ratio": 1.0, "zero": -0.0}
+    )
+
+    step_true = CommandStep(
+        name="s1", code="stopped", at_utc="2026-11-15T10:00:00Z", detail={"ok": True}
+    )
+    step_one = CommandStep(
+        name="s1", code="stopped", at_utc="2026-11-15T10:00:00Z", detail={"ok": 1}
+    )
+
+    out_true = CommandOutcome(
+        command_id=cid,
+        action=CommandAction.STOP,
+        unit_name="u",
+        status=CommandStatus.APPLIED,
+        code="stopped",
+        state=UnitState.STOPPED,
+        detail={"flag": False},
+        steps=(step_true,),
+    )
+    out_step_diff = CommandOutcome(
+        command_id=cid,
+        action=CommandAction.STOP,
+        unit_name="u",
+        status=CommandStatus.APPLIED,
+        code="stopped",
+        state=UnitState.STOPPED,
+        detail={"flag": False},
+        steps=(step_one,),
+    )
+    out_detail_diff = CommandOutcome(
+        command_id=cid,
+        action=CommandAction.STOP,
+        unit_name="u",
+        status=CommandStatus.APPLIED,
+        code="stopped",
+        state=UnitState.STOPPED,
+        detail={"flag": 0},
+        steps=(step_true,),
+    )
+
+    evt_pos = RuntimeEvent(
+        sequence=1,
+        kind=EventKind.STOP_STEP,
+        unit_name="u",
+        command_id=cid,
+        at_utc="2026-11-15T10:00:00Z",
+        code="stopped",
+        detail={"delta": 0.0, "items": [1]},
+    )
+    evt_neg = RuntimeEvent(
+        sequence=1,
+        kind=EventKind.STOP_STEP,
+        unit_name="u",
+        command_id=cid,
+        at_utc="2026-11-15T10:00:00Z",
+        code="stopped",
+        detail={"delta": -0.0, "items": [1]},
+    )
+    evt_float_item = RuntimeEvent(
+        sequence=1,
+        kind=EventKind.STOP_STEP,
+        unit_name="u",
+        command_id=cid,
+        at_utc="2026-11-15T10:00:00Z",
+        code="stopped",
+        detail={"delta": 0.0, "items": [1.0]},
+    )
+
+    def _forbid_thaw(_value):
+        raise AssertionError("DTO __eq__ must not thaw frozen mappings")
+
+    monkeypatch.setattr(commands_mod, "thaw_json_mapping", _forbid_thaw)
+    assert cmd_bool == cmd_same
+    assert cmd_bool != cmd_int
+    assert cmd_bool != cmd_ratio_int
+    assert cmd_bool != cmd_neg_zero
+    assert step_true == CommandStep(
+        name="s1", code="stopped", at_utc="2026-11-15T10:00:00Z", detail={"ok": True}
+    )
+    assert step_true != step_one
+    assert out_true != out_step_diff
+    assert out_true != out_detail_diff
+    assert evt_pos != evt_neg
+    assert evt_pos != evt_float_item

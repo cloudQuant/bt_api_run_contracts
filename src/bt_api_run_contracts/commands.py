@@ -185,6 +185,22 @@ class RuntimeCommand:
             status=status,
         )
 
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not RuntimeCommand:
+            return False
+        return (
+            self.command_id == other.command_id
+            and self.action is other.action
+            and self.unit_name == other.unit_name
+            and self.reason == other.reason
+            and self.actor == other.actor
+            and self.client is other.client
+            and self.requested_at_utc == other.requested_at_utc
+            and self.status is other.status
+            and object.__getattribute__(self, "parameters")
+            == object.__getattribute__(other, "parameters")
+        )
+
     def __repr__(self) -> str:
         return "RuntimeCommand(command_id={!r}, action={!r}, unit_name={!r})".format(
             self.command_id, self.action.value, self.unit_name
@@ -230,6 +246,17 @@ class CommandStep:
             code=raw["code"],
             at_utc=raw["at_utc"],
             detail=raw["detail"],
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not CommandStep:
+            return False
+        return (
+            self.name == other.name
+            and self.code == other.code
+            and self.at_utc == other.at_utc
+            and object.__getattribute__(self, "detail")
+            == object.__getattribute__(other, "detail")
         )
 
 
@@ -322,6 +349,21 @@ class CommandOutcome:
             steps=tuple(CommandStep.from_mapping(step) for step in steps),
         )
 
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not CommandOutcome:
+            return False
+        return (
+            self.command_id == other.command_id
+            and self.action is other.action
+            and self.unit_name == other.unit_name
+            and self.status is other.status
+            and self.code == other.code
+            and self.state is other.state
+            and self.steps == other.steps
+            and object.__getattribute__(self, "detail")
+            == object.__getattribute__(other, "detail")
+        )
+
     def __repr__(self) -> str:
         return "CommandOutcome(command_id={!r}, action={!r}, status={!r}, code={!r})".format(
             self.command_id, self.action.value, self.status.value, self.code
@@ -407,6 +449,20 @@ class RuntimeEvent:
             at_utc=raw["at_utc"],
             code=raw["code"],
             detail=raw["detail"],
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not RuntimeEvent:
+            return False
+        return (
+            self.sequence == other.sequence
+            and self.kind is other.kind
+            and self.unit_name == other.unit_name
+            and self.command_id == other.command_id
+            and self.at_utc == other.at_utc
+            and self.code == other.code
+            and object.__getattribute__(self, "detail")
+            == object.__getattribute__(other, "detail")
         )
 
     def __repr__(self) -> str:
