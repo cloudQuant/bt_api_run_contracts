@@ -804,3 +804,25 @@ def test_huge_int_timeouts_unit_lookup_and_error_serialization_stay_finite():
         assert restored.blockers == err.blockers
         assert str(restored) == str(err)
     assert RuntimeContractError(["unhashable"]).code == "runtime_contract_invalid"  # type: ignore[arg-type]
+    for non_seq_blockers in (None, 123, "invalid_type", b"invalid_type"):
+        assert RuntimeContractError("invalid_type", blockers=non_seq_blockers).blockers == ()  # type: ignore[arg-type]
+    deduped = RuntimeContractError(
+        "invalid_type",
+        blockers=[
+            "credential_channel_decision_pending",
+            "credential_channel_decision_pending",
+            "control_transport_decision_pending",
+            "secret-leak",
+        ],  # type: ignore[arg-type]
+    )
+    assert deduped.blockers == (
+        "credential_channel_decision_pending",
+        "control_transport_decision_pending",
+    )
+    assert RuntimeContractError(
+        "invalid_type",
+        blockers={"gateway_control_port_decision_pending", "credential_channel_decision_pending"},  # type: ignore[arg-type]
+    ).blockers == (
+        "credential_channel_decision_pending",
+        "gateway_control_port_decision_pending",
+    )

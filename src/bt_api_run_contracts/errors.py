@@ -345,6 +345,26 @@ _RUNTIME_MESSAGES: Dict[str, str] = {
 }
 
 
+def _sanitize_blockers(blockers: object) -> tuple:
+    if isinstance(blockers, (set, frozenset)):
+        return tuple(
+            sorted(
+                item
+                for item in blockers
+                if type(item) is str and item in RUNTIME_ERROR_CODES
+            )
+        )
+    if not isinstance(blockers, (tuple, list)):
+        return ()
+    seen = set()
+    result = []
+    for item in blockers:
+        if type(item) is str and item in RUNTIME_ERROR_CODES and item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)
+
+
 def _rebuild_runtime_contract_error(code: str, blockers: tuple) -> "RuntimeContractError":
     return RuntimeContractError(code, blockers=blockers)
 
@@ -356,9 +376,7 @@ class RuntimeContractError(ValueError):
         if type(code) is not str or code not in RUNTIME_ERROR_CODES:
             code = "runtime_contract_invalid"
         self.code = code
-        self.blockers = tuple(
-            item for item in blockers if type(item) is str and item in RUNTIME_ERROR_CODES
-        )
+        self.blockers = _sanitize_blockers(blockers)
         super().__init__(_RUNTIME_MESSAGES[code])
 
     def __reduce__(self):

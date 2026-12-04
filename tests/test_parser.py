@@ -765,6 +765,14 @@ class ParseConfigTests(unittest.TestCase):
             ValidatedRunConfig(1, RunMode.PAPER, Environment.PAPER, uninit_refs, ())
         self.assertEqual(caught.exception.code, "invalid_references")
 
+        tampered_refs_v2 = parse_config(VALID_PAPER_V2).references
+        object.__setattr__(tampered_refs_v2, "clock", "bad")
+        with self.assertRaises(RunConfigError) as caught_v2:
+            ValidatedRunConfigV2(
+                2, RunMode.PAPER, Environment.PAPER, tampered_refs_v2, (), (), ()
+            )
+        self.assertEqual(caught_v2.exception.code, "invalid_references")
+
         class _AlwaysEqual:
             def __eq__(self, other):
                 return True

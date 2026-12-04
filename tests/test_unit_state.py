@@ -408,3 +408,17 @@ def test_stop_priority_uuid_canonical_equivalence_and_observed_running_safety():
             summary_state=UnitState.RUNNING,
         )
     assert non_terminal_summary.value.code == "invalid_state_transition"
+
+    import ast
+    from pathlib import Path
+    import bt_api_run_contracts.states as states_mod
+
+    states_tree = ast.parse(Path(states_mod.__file__).read_text(encoding="utf-8"))
+    broad_handlers = [
+        node.lineno
+        for node in ast.walk(states_tree)
+        if isinstance(node, ast.ExceptHandler)
+        and isinstance(node.type, ast.Name)
+        and node.type.id == "Exception"
+    ]
+    assert broad_handlers == []

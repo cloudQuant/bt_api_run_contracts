@@ -292,8 +292,6 @@ class FinalSummary:
             canonical_uuid(self.run_id)
         except RuntimeContractError:
             raise_error("invalid_summary")
-        except Exception:
-            raise_error("invalid_summary")
         if type(self.process) is not ProcessIdentityRef:
             raise_error("invalid_summary")
         if type(self.outcome) is not SummaryOutcome:

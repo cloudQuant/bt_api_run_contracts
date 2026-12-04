@@ -311,6 +311,8 @@ class ValidatedRunConfigV2:
             ReferencesV2(
                 *(object.__getattribute__(self.references, name) for name in _V2_REFERENCE_FIELDS)
             )
+        except RunConfigError:
+            _raise("invalid_references")
         except (AttributeError, IndexError, TypeError):
             _raise("invalid_references")
         _validate_plugin_items(self.plugins)
