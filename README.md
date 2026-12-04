@@ -19,6 +19,27 @@ and renaming it would break rolling compatibility with existing control files.
 The historical 0.1.x wheel records below refer to the previous singular
 package name and are kept as evidence.
 
+## Current 0.3.0 installation and verification
+
+Requires Python `>=3.11` and `PyYAML>=6.0,<7` (plus the Python standard
+library). Inline type annotations are exported via PEP 561 (`py.typed`), and
+importing `bt_api_run_contracts` never imports `backtrader` or
+`bt_api_runtime`.
+
+Run the source test suite and standalone out-of-tree wheel verification locally:
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=src python3 -m pytest -q
+python3 scripts/verify_package.py
+```
+
+Contract modules owned by `0.3.0`:
+
+- **Run configuration (`schema_version` 1 & 2)** — `parse_config`, `resolve_plan`, `validate_plan` (`MAX_CONFIG_BYTES = 64 KiB`).
+- **Runtime supervision configuration (`bt_api_runtime/v1`)** — `parse_runtime_config`, `parse_runtime_config_file` (`MAX_RUNTIME_CONFIG_BYTES = 256 KiB`), `HTTP_JSON_LOOPBACK_BINDS` (`127.0.0.1`, `::1`), `UnitConfig.from_mapping`, `ValidatedRuntimeConfig.from_mapping`.
+- **Control plane (`bt_api_run_contract.control/v1`) & supervision ledger** — `parse_control_request`, `ControlRequest`, `RuntimeCommand`, `CommandOutcome`, `RuntimeEvent`, `ALL_TARGET_COMMAND_ACTIONS`.
+- **Unit lifecycle, stop summary (`bt_api_run_summary/v1`) & identity** — `FinalSummary`, `validate_final_summary`, `summarize_stop_state`, `derive_stop_conclusion`, `classify_unit_state`, `UnitIdentity`, `IdentityRead`, `IdentityReader`.
+
 ---
 
 ## Historical record (pre-split, singular package name)
@@ -54,7 +75,10 @@ result codes, and a strict runtime-configuration parser. The combined contract
 suite passed 109 tests on Python 3.11.8.
 
 A local 0.1.6 wheel was built on 2026-11-15 on macOS 27.2.1 arm64 with CPython
-3.11.8, offline and without dependencies or build isolation:
+3.11.8, offline and without dependencies or build isolation (note: pre-split
+`0.1.x` builds in `bt_api_runtime/contracts` used the singular distribution/import
+name `bt_api_run_contract`; the snippet below was mechanically pluralized during
+the iteration-77 repository split):
 
 ```bash
 python3 -m pip wheel . --no-index --no-deps --no-build-isolation -w "$WHEELS"
@@ -66,7 +90,7 @@ PYTHONPATH="$TARGET" python3 -m pytest . -q -p no:cacheprovider
 `bt_api_run_contracts-0.1.6-py3-none-any.whl` is 32,398 bytes with SHA-256
 `02011b3af46735af68c43c3d303f696ad8d751242e2a72afa0ca42a0188505ef` for this build.
 The tests were copied to a temporary directory without the in-tree `conftest.py`
-so the wheel supplied `bt_api_run_contracts`; all 109 tests passed. This is a
+so the wheel supplied the package; all 109 tests passed. This is a
 local macOS `--target` packaging check only: it is not an isolated environment,
 a dependency-resolution check, a release, or proof of Windows/Ubuntu support.
 No release is claimed.

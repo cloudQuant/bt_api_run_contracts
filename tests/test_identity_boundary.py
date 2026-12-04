@@ -34,7 +34,13 @@ assert not hasattr(contract, 'BacktraderIdentityReader')
 assert not hasattr(sys.modules['bt_api_run_contracts.identity'], 'BacktraderIdentityReader')
 assert IdentityRead(contract.IdentityState.UNKNOWN).present is False
 """
-    env = dict(os.environ, PYTHONPATH=str(root / "src"))
+    env = dict(os.environ)
+    src_dir = root / "src"
+    if src_dir.is_dir():
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = (
+            f"{src_dir}{os.pathsep}{existing}" if existing else str(src_dir)
+        )
     result = subprocess.run(
         [sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=30
     )

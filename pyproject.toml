@@ -13,6 +13,9 @@ dependencies = ["PyYAML>=6.0,<7"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+bt_api_run_contracts = ["py.typed"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
