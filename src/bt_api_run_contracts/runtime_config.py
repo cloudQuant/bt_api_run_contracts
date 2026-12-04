@@ -163,11 +163,22 @@ class StopConfig:
                 raise_error("invalid_timeout")
 
 
+def _validate_abs_path(value: Any, *, code: str = "invalid_path") -> str:
+    text = bounded_text(value, code=code, max_length=4096, max_bytes=8192)
+    if text.startswith("~") or "$" in text or _ENV_SYNTAX.search(text):
+        raise_error("invalid_path")
+    if not os.path.isabs(text):
+        raise_error(code)
+    return os.path.normpath(text)
+
+
 @dataclass(frozen=True, repr=False)
 class RestartConfig:
     policy: str = "never"
 
     def __post_init__(self) -> None:
+        if type(self.policy) is not str:
+            raise_error("invalid_restart_policy")
         if self.policy != "never":
             if self.policy == "on_failure":
                 raise_error("restart_policy_decision_pending")
@@ -179,9 +190,11 @@ class GatewayConfig:
     account_dir: str
 
     def __post_init__(self) -> None:
-        bounded_text(self.account_dir, code="gateway_section_invalid", max_length=4096, max_bytes=8192)
-        if not os.path.isabs(self.account_dir):
-            raise_error("gateway_section_invalid")
+        object.__setattr__(
+            self,
+            "account_dir",
+            _validate_abs_path(self.account_dir, code="gateway_section_invalid"),
+        )
 
 
 @dataclass(frozen=True, repr=False)
@@ -202,31 +215,43 @@ class UnitConfig:
     gateway: Optional[GatewayConfig] = None
 
     def __post_init__(self) -> None:
-        if type(self.name) is not str or _UNIT_NAME.fullmatch(self.name) is None:
+        bounded_text(self.name, code="invalid_name", max_length=64, max_bytes=128)
+        if _UNIT_NAME.fullmatch(self.name) is None:
             raise_error("invalid_name")
         if type(self.kind) is not UnitKind:
             raise_error("invalid_unit_kind")
         if self.kind is not UnitKind.STRATEGY:
             raise_error("unit_kind_unsupported")
-        for name in ("strategy_dir", "entry", "interpreter"):
-            bounded_text(getattr(self, name), code="invalid_path", max_length=4096, max_bytes=8192)
-            if not os.path.isabs(getattr(self, name)):
-                raise_error("invalid_path")
-        if type(self.args) is not tuple:
+        strategy_dir = _validate_abs_path(self.strategy_dir, code="invalid_path")
+        object.__setattr__(self, "strategy_dir", strategy_dir)
+        entry_abs = _validate_abs_path(self.entry, code="invalid_path")
+        object.__setattr__(self, "entry", _resolve_entry(entry_abs, strategy_dir))
+        object.__setattr__(
+            self,
+            "interpreter",
+            _validate_abs_path(self.interpreter, code="invalid_interpreter"),
+        )
+        if type(self.args) is not tuple or len(self.args) > MAX_ARGS:
             raise_error("invalid_args")
         for arg in self.args:
             bounded_text(arg, code="invalid_args", max_length=256, max_bytes=512, allow_empty=True)
         if type(self.access) is not AccessMode:
             raise_error("invalid_access")
+        object.__setattr__(
+            self, "heartbeat_interval_s", positive_timeout(self.heartbeat_interval_s)
+        )
+        object.__setattr__(
+            self, "start_timeout_s", positive_timeout(self.start_timeout_s)
+        )
         if type(self.stop) is not StopConfig:
             raise_error("invalid_timeout")
         if type(self.restart) is not RestartConfig:
             raise_error("invalid_restart_policy")
         if self.env_file is not None:
-            bounded_text(self.env_file, code="invalid_path", max_length=4096, max_bytes=8192)
-            if not os.path.isabs(self.env_file):
-                raise_error("invalid_path")
-        if type(self.env_allow) is not tuple:
+            object.__setattr__(
+                self, "env_file", _validate_abs_path(self.env_file, code="invalid_path")
+            )
+        if type(self.env_allow) is not tuple or len(self.env_allow) > MAX_ENV_ALLOW:
             raise_error("invalid_env_allow")
         for name in self.env_allow:
             env_name(name)
@@ -238,6 +263,8 @@ class UnitConfig:
         else:
             if self.gateway is None:
                 raise_error("gateway_section_required")
+            if type(self.gateway) is not GatewayConfig:
+                raise_error("gateway_section_invalid")
             if self.stop.drain_timeout_s is None:
                 raise_error("missing_field")
             if self.env_file is not None or self.env_allow:
@@ -267,46 +294,75 @@ class UnitConfig:
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "UnitConfig":
-        if type(raw) is not dict:
-            raise_error("invalid_schema")
-        fields = {
-            "name",
-            "kind",
-            "strategy_dir",
-            "entry",
-            "interpreter",
-            "args",
-            "access",
-            "heartbeat_interval_s",
-            "start_timeout_s",
-            "stop",
-            "restart",
-            "env_file",
-            "env_allow",
-            "gateway",
-        }
-        if set(raw) != fields:
-            raise_error("unknown_field")
+        fields = frozenset(
+            {
+                "name",
+                "kind",
+                "strategy_dir",
+                "entry",
+                "interpreter",
+                "args",
+                "access",
+                "heartbeat_interval_s",
+                "start_timeout_s",
+                "stop",
+                "restart",
+                "env_file",
+                "env_allow",
+                "gateway",
+            }
+        )
+        raw = _mapping(raw, fields, fields)
+        kind_raw = raw["kind"]
+        if type(kind_raw) is not str:
+            raise_error("invalid_unit_kind")
+        if kind_raw == UnitKind.STRATEGY.value:
+            kind = UnitKind.STRATEGY
+        elif kind_raw in _SERVICE_KINDS:
+            raise_error("unit_kind_unsupported")
+        else:
+            raise_error("invalid_unit_kind")
+        access_raw = raw["access"]
+        if type(access_raw) is not str:
+            raise_error("invalid_access")
         try:
-            kind = UnitKind(raw["kind"])
-            access = AccessMode(raw["access"])
-        except (ValueError, TypeError):
-            raise_error("invalid_type")
-        stop = raw["stop"]
-        if type(stop) is not dict:
-            raise_error("invalid_timeout")
-        restart = raw["restart"]
-        if type(restart) is not dict or set(restart) != {"policy"}:
-            raise_error("invalid_restart_policy")
+            access = AccessMode(access_raw)
+        except ValueError:
+            raise_error("invalid_access")
         gateway = raw["gateway"]
         if gateway is not None:
+            if access is AccessMode.DIRECT:
+                raise_error("gateway_section_not_allowed")
             if type(gateway) is not dict or set(gateway) != {"account_dir"}:
                 raise_error("gateway_section_invalid")
             gateway = GatewayConfig(account_dir=gateway["account_dir"])
+        elif access is AccessMode.GATEWAY:
+            raise_error("gateway_section_required")
+        stop = raw["stop"]
+        if type(stop) is not dict:
+            raise_error("invalid_timeout")
+        if not set(stop).issubset(_STOP_GATEWAY_FIELDS):
+            raise_error("unknown_field")
+        if not _STOP_DIRECT_FIELDS.issubset(set(stop)):
+            raise_error("missing_field")
+        drain_timeout = stop.get("drain_timeout_s")
+        if access is AccessMode.DIRECT and drain_timeout is not None:
+            raise_error("unexpected_drain_timeout")
+        if access is AccessMode.GATEWAY and drain_timeout is None:
+            raise_error("missing_field")
+        restart = raw["restart"]
+        if type(restart) is not dict:
+            raise_error("invalid_restart_policy")
+        if "policy" not in restart:
+            raise_error("missing_field")
+        if set(restart) != {"policy"}:
+            raise_error("unexpected_restart_parameter")
         args = raw["args"]
+        if type(args) is not list:
+            raise_error("invalid_args")
         env_allow = raw["env_allow"]
-        if type(args) is not list or type(env_allow) is not list:
-            raise_error("invalid_type")
+        if type(env_allow) is not list:
+            raise_error("invalid_env_allow")
         return cls(
             name=raw["name"],
             kind=kind,
@@ -318,9 +374,9 @@ class UnitConfig:
             heartbeat_interval_s=raw["heartbeat_interval_s"],
             start_timeout_s=raw["start_timeout_s"],
             stop=StopConfig(
-                graceful_timeout_s=stop.get("graceful_timeout_s"),
-                kill_timeout_s=stop.get("kill_timeout_s"),
-                drain_timeout_s=stop.get("drain_timeout_s"),
+                graceful_timeout_s=stop["graceful_timeout_s"],
+                kill_timeout_s=stop["kill_timeout_s"],
+                drain_timeout_s=drain_timeout,
             ),
             restart=RestartConfig(policy=restart["policy"]),
             env_file=raw["env_file"],
@@ -339,16 +395,23 @@ class ValidatedRuntimeConfig:
     units: Tuple[UnitConfig, ...]
 
     def __post_init__(self) -> None:
-        if self.schema != RUNTIME_CONFIG_SCHEMA:
+        if type(self.schema) is not str or self.schema != RUNTIME_CONFIG_SCHEMA:
             raise_error("unsupported_schema_version")
-        bounded_text(self.home, code="invalid_path", max_length=4096, max_bytes=8192)
-        if not os.path.isabs(self.home):
-            raise_error("invalid_path")
+        object.__setattr__(self, "home", _validate_abs_path(self.home, code="invalid_path"))
         if type(self.api) is not ApiConfig:
             raise_error("invalid_schema")
+        if type(self.operators) is not tuple or len(self.operators) > MAX_OPERATORS:
+            raise_error("invalid_operator")
+        operator_names = set()
+        for operator in self.operators:
+            if type(operator) is not OperatorConfig:
+                raise_error("invalid_operator")
+            if operator.name in operator_names:
+                raise_error("duplicate_operator")
+            operator_names.add(operator.name)
         if type(self.monitor_events) is not MonitorEventsConfig:
             raise_error("invalid_monitor_events")
-        if type(self.units) is not tuple:
+        if type(self.units) is not tuple or len(self.units) > MAX_UNITS:
             raise_error("invalid_schema")
         names = set()
         directories = set()
@@ -386,6 +449,43 @@ class ValidatedRuntimeConfig:
             "monitor_events": {"enabled": self.monitor_events.enabled},
             "units": [unit.to_mapping() for unit in self.units],
         }
+
+    @classmethod
+    def from_mapping(cls, raw: Any) -> "ValidatedRuntimeConfig":
+        if type(raw) is not dict:
+            raise_error("invalid_schema")
+        if "schema" not in raw:
+            if "schema_version" in raw:
+                raise_error("not_runtime_config")
+            raise_error("missing_field")
+        schema = raw["schema"]
+        if type(schema) is not str or schema != RUNTIME_CONFIG_SCHEMA:
+            raise_error("unsupported_schema_version")
+        raw = _mapping(raw, _TOP_LEVEL_FIELDS, _TOP_LEVEL_FIELDS)
+        api_raw = _mapping(raw["api"], _API_FIELDS, _API_FIELDS)
+        api = ApiConfig(
+            transport=api_raw["transport"],
+            bind=api_raw["bind"],
+            port=api_raw["port"],
+            identity_mechanism=api_raw["identity_mechanism"],
+        )
+        operators = _parse_operators(raw["operators"])
+        monitor_raw = _mapping(
+            raw["monitor_events"], frozenset({"enabled"}), frozenset({"enabled"})
+        )
+        monitor_events = MonitorEventsConfig(enabled=monitor_raw["enabled"])
+        units_raw = raw["units"]
+        if type(units_raw) is not list or len(units_raw) > MAX_UNITS:
+            raise_error("invalid_schema")
+        units = tuple(UnitConfig.from_mapping(item) for item in units_raw)
+        return cls(
+            schema=schema,
+            home=raw["home"],
+            api=api,
+            operators=operators,
+            monitor_events=monitor_events,
+            units=units,
+        )
 
 
 def _is_local_bind(value: str) -> bool:

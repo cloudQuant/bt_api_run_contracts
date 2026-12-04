@@ -15,12 +15,19 @@ import pytest
 from bt_api_run_contracts import (
     AccessMode,
     ApiConfig,
+    GatewayConfig,
     HTTP_JSON_LOOPBACK_BINDS,
     MAX_CONFIG_BYTES,
     MAX_RUNTIME_CONFIG_BYTES,
+    MonitorEventsConfig,
+    OperatorConfig,
     OperatorRole,
+    RestartConfig,
     RuntimeContractError,
+    StopConfig,
+    UnitConfig,
     UnitKind,
+    ValidatedRuntimeConfig,
     decision_blockers,
     parse_runtime_config,
     parse_runtime_config_file,
@@ -574,3 +581,133 @@ def test_runtime_config_path_and_base_dir_reject_non_text_and_control_chars(
     with pytest.raises(RuntimeContractError) as caught_file:
         parse_runtime_config_file(bad_path)
     assert caught_file.value.code == expected_code
+
+
+def test_unit_and_runtime_dto_roundtrip_and_persistence_validation():
+    gateway_unit = _unit_yaml(
+        name="rb_ma_gateway",
+        dir="../examples/008/rb_ma_gateway",
+        access="gateway",
+        env_file=None,
+        gateway={"account_dir": "../gateway/account"},
+        stop={
+            "graceful_timeout_s": 35.0,
+            "drain_timeout_s": 10.0,
+            "kill_timeout_s": 5.0,
+        },
+    )
+    config = _parse(_config(_unit_yaml(), gateway_unit))
+    direct_mapping = config.units[0].to_mapping()
+    gateway_mapping = config.units[1].to_mapping()
+    assert UnitConfig.from_mapping(direct_mapping) == config.units[0]
+    assert UnitConfig.from_mapping(gateway_mapping) == config.units[1]
+    assert ValidatedRuntimeConfig.from_mapping(config.to_mapping()) == config
+
+    outside_entry = dict(direct_mapping, entry=os.path.abspath("/outside_root/other.py"))
+    with pytest.raises(RuntimeContractError) as escaped:
+        UnitConfig.from_mapping(outside_entry)
+    assert escaped.value.code == "path_escape"
+
+    parent_escape = dict(
+        direct_mapping,
+        entry=direct_mapping["strategy_dir"] + "/../../outside.py",
+    )
+    with pytest.raises(RuntimeContractError) as escaped_dotdot:
+        UnitConfig.from_mapping(parent_escape)
+    assert escaped_dotdot.value.code == "path_escape"
+
+    same_as_dir = dict(direct_mapping, entry=direct_mapping["strategy_dir"])
+    with pytest.raises(RuntimeContractError) as entry_is_dir:
+        UnitConfig.from_mapping(same_as_dir)
+    assert entry_is_dir.value.code == "path_escape"
+
+    bad_timeout = dict(direct_mapping, start_timeout_s=-5.0)
+    with pytest.raises(RuntimeContractError) as timeout_err:
+        UnitConfig.from_mapping(bad_timeout)
+    assert timeout_err.value.code == "invalid_timeout"
+
+    bad_heartbeat = dict(direct_mapping, heartbeat_interval_s=0.0)
+    with pytest.raises(RuntimeContractError) as hb_err:
+        UnitConfig.from_mapping(bad_heartbeat)
+    assert hb_err.value.code == "invalid_timeout"
+
+    too_many_args = dict(direct_mapping, args=["x"] * 65)
+    with pytest.raises(RuntimeContractError) as args_err:
+        UnitConfig.from_mapping(too_many_args)
+    assert args_err.value.code == "invalid_args"
+
+    too_many_env = dict(direct_mapping, env_allow=["VAR_{}".format(i) for i in range(65)])
+    with pytest.raises(RuntimeContractError) as env_err:
+        UnitConfig.from_mapping(too_many_env)
+    assert env_err.value.code == "invalid_env_allow"
+
+    bad_interpreter = dict(direct_mapping, interpreter="python3")
+    with pytest.raises(RuntimeContractError) as interp_err:
+        UnitConfig.from_mapping(bad_interpreter)
+    assert interp_err.value.code == "invalid_interpreter"
+
+    stop_extra = dict(
+        direct_mapping,
+        stop={
+            "graceful_timeout_s": 1.0,
+            "kill_timeout_s": 1.0,
+            "drain_timeout_s": None,
+            "extra": 1,
+        },
+    )
+    with pytest.raises(RuntimeContractError) as stop_extra_err:
+        UnitConfig.from_mapping(stop_extra)
+    assert stop_extra_err.value.code == "unknown_field"
+
+    missing_unit_key = dict(direct_mapping)
+    del missing_unit_key["entry"]
+    with pytest.raises(RuntimeContractError) as missing_err:
+        UnitConfig.from_mapping(missing_unit_key)
+    assert missing_err.value.code == "missing_field"
+
+    with pytest.raises(RuntimeContractError) as bad_gw_obj:
+        UnitConfig(
+            name="gw_bad",
+            kind=UnitKind.STRATEGY,
+            strategy_dir=direct_mapping["strategy_dir"],
+            entry=direct_mapping["entry"],
+            interpreter=direct_mapping["interpreter"],
+            args=(),
+            access=AccessMode.GATEWAY,
+            heartbeat_interval_s=1.0,
+            start_timeout_s=5.0,
+            stop=StopConfig(1.0, 1.0, 1.0),
+            gateway="not_gateway_config",  # type: ignore[arg-type]
+        )
+    assert bad_gw_obj.value.code == "gateway_section_invalid"
+
+    with pytest.raises(RuntimeContractError) as bad_restart:
+        RestartConfig(policy=123)  # type: ignore[arg-type]
+    assert bad_restart.value.code == "invalid_restart_policy"
+
+    with pytest.raises(RuntimeContractError) as bad_ops_list:
+        ValidatedRuntimeConfig(
+            schema="bt_api_runtime/v1",
+            home=config.home,
+            api=config.api,
+            operators=[None],  # type: ignore[arg-type]
+            monitor_events=MonitorEventsConfig(False),
+            units=config.units,
+        )
+    assert bad_ops_list.value.code == "invalid_operator"
+
+    op = OperatorConfig("alice", OperatorRole.OPERATOR, ("*",))
+    with pytest.raises(RuntimeContractError) as dup_ops:
+        ValidatedRuntimeConfig(
+            schema="bt_api_runtime/v1",
+            home=config.home,
+            api=config.api,
+            operators=(op, op),
+            monitor_events=MonitorEventsConfig(False),
+            units=config.units,
+        )
+    assert dup_ops.value.code == "duplicate_operator"
+
+    assert GatewayConfig(os.path.abspath("/opt/gw/../gw_norm")).account_dir == os.path.abspath(
+        "/opt/gw_norm"
+    )
