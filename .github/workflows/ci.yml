@@ -8,8 +8,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+
 jobs:
   verify:
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -24,9 +32,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install verification dependencies
-        run: python -m pip install --upgrade "setuptools>=61" "PyYAML>=6.0,<7" "pytest>=8,<9"
+        run: python -m pip install --upgrade "setuptools>=61" "wheel" "PyYAML>=6.0,<7" "pytest>=8,<9"
 
-      - name: Run source, isolation, and standalone wheel verification
-        run: python scripts/verify_package.py
+      - name: Run source, isolation, and standalone PEP 517 wheel verification
+        run: python scripts/verify_package.py --require-setuptools-backend

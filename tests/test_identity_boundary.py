@@ -118,3 +118,23 @@ def test_verify_package_record_integrity_and_backend_guard(tmp_path, monkeypatch
     monkeypatch.setattr(verify_mod, "_setuptools_backend_ready", lambda *args, **kwargs: False)
     with pytest.raises(SystemExit):
         verify_mod.main(["--require-setuptools-backend"])
+
+
+def test_ci_workflow_enforces_least_privilege_timeout_concurrency_and_pep517_backend():
+    import yaml
+
+    workflow_path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
+    if not workflow_path.is_file():
+        pytest.skip(".github/workflows/ci.yml is only present in repository checkout")
+
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "group" in workflow["concurrency"]
+    assert "cancel-in-progress" in workflow["concurrency"]
+
+    verify_job = workflow["jobs"]["verify"]
+    assert verify_job["timeout-minutes"] == 15
+    assert verify_job["defaults"]["run"]["shell"] == "bash"
+    run_commands = [step["run"] for step in verify_job["steps"] if "run" in step]
+    assert any('"wheel"' in cmd for cmd in run_commands)
+    assert any("--require-setuptools-backend" in cmd for cmd in run_commands)
