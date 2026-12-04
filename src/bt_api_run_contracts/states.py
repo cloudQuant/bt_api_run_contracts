@@ -202,6 +202,24 @@ class StopSource(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+def _summary_text(value: Any, *, max_length: int, max_bytes: int) -> str:
+    try:
+        return bounded_text(
+            value, code="invalid_summary", max_length=max_length, max_bytes=max_bytes
+        )
+    except RuntimeContractError:
+        raise_error("invalid_summary")
+
+
+_STOP_SUMMARY_OUTCOMES = frozenset(
+    {
+        SummaryOutcome.STOPPED,
+        SummaryOutcome.STOPPED_WITH_WORKING_ORDERS,
+        SummaryOutcome.STOPPED_WITH_WRITE_IN_FLIGHT,
+    }
+)
+
+
 @dataclass(frozen=True, repr=False)
 class ProcessIdentityRef:
     pid: int
@@ -215,9 +233,9 @@ class ProcessIdentityRef:
     def __post_init__(self) -> None:
         if type(self.pid) is not int or self.pid <= 0 or self.pid > 2 ** 31:
             raise_error("invalid_summary")
-        bounded_text(self.create_time, code="invalid_summary", max_length=128, max_bytes=256)
-        bounded_text(self.boot_id, code="invalid_summary", max_length=128, max_bytes=256)
-        bounded_text(self.command_digest, code="invalid_summary", max_length=128, max_bytes=256)
+        _summary_text(self.create_time, max_length=128, max_bytes=256)
+        _summary_text(self.boot_id, max_length=128, max_bytes=256)
+        _summary_text(self.command_digest, max_length=128, max_bytes=256)
 
     def to_mapping(self) -> Dict[str, Any]:
         return {
@@ -267,7 +285,7 @@ class FinalSummary:
         raise TypeError("FinalSummary cannot be subclassed")
 
     def __post_init__(self) -> None:
-        if self.schema != SUMMARY_SCHEMA:
+        if type(self.schema) is not str or self.schema != SUMMARY_SCHEMA:
             raise_error("invalid_summary")
         try:
             canonical_uuid(self.strategy_uuid, require_v4=True)
@@ -283,7 +301,10 @@ class FinalSummary:
         if type(self.stop_source) is not StopSource:
             raise_error("invalid_summary")
         if self.stop_requested_at_utc is not None:
-            utc_text(self.stop_requested_at_utc)
+            try:
+                utc_text(self.stop_requested_at_utc, code="invalid_summary")
+            except RuntimeContractError:
+                raise_error("invalid_summary")
         for name in (
             "working_orders_unresolved",
             "write_in_flight_unresolved",
@@ -295,9 +316,9 @@ class FinalSummary:
         if self.startup_rejected:
             if self.rejection_code is None:
                 raise_error("invalid_summary")
-            bounded_text(self.rejection_code, code="invalid_summary", max_length=64, max_bytes=128)
+            _summary_text(self.rejection_code, max_length=64, max_bytes=128)
         elif self.rejection_code is not None:
-            bounded_text(self.rejection_code, code="invalid_summary", max_length=64, max_bytes=128)
+            _summary_text(self.rejection_code, max_length=64, max_bytes=128)
 
     def to_mapping(self) -> Dict[str, Any]:
         return {
@@ -368,13 +389,29 @@ class StopConclusion:
     pending_fields: Tuple[str, ...]
     outcome: SummaryOutcome
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("StopConclusion cannot be subclassed")
+
     def __post_init__(self) -> None:
         if type(self.state) is not UnitState or type(self.outcome) is not SummaryOutcome:
             raise_error("invalid_summary")
         if type(self.clean) is not bool:
             raise_error("invalid_summary")
+        if type(self.pending_fields) is not tuple:
+            raise_error("invalid_summary")
         for item in self.pending_fields:
-            bounded_text(item, code="invalid_summary", max_length=64, max_bytes=128)
+            _summary_text(item, max_length=64, max_bytes=128)
+        if self.clean and (self.state is not UnitState.STOPPED or self.pending_fields):
+            raise_error("invalid_summary")
+        if not self.clean and self.state is UnitState.STOPPED:
+            raise_error("invalid_summary")
+
+
+def _same_canonical_uuid(summary_value: str, expected_value: str) -> bool:
+    try:
+        return canonical_uuid(summary_value) == canonical_uuid(expected_value)
+    except RuntimeContractError:
+        return False
 
 
 def validate_final_summary(
@@ -388,13 +425,30 @@ def validate_final_summary(
         raise_error("invalid_summary")
     if type(process) is not ProcessIdentityRef:
         raise_error("invalid_summary")
+    if type(strategy_uuid) is not str or type(run_id) is not str:
+        raise_error("invalid_summary")
     if (
-        summary.strategy_uuid.lower() != str(strategy_uuid).lower()
-        or summary.run_id.lower() != str(run_id).lower()
+        not _same_canonical_uuid(summary.strategy_uuid, strategy_uuid)
+        or not _same_canonical_uuid(summary.run_id, run_id)
         or summary.process != process
     ):
         raise_error("summary_identity_mismatch")
     return summary
+
+
+def _stop_pending_fields(summary: FinalSummary) -> Tuple[str, ...]:
+    pending = []
+    if summary.working_orders_unresolved or (
+        summary.outcome is SummaryOutcome.STOPPED_WITH_WORKING_ORDERS
+    ):
+        pending.append("working_orders")
+    if summary.write_in_flight_unresolved or (
+        summary.outcome is SummaryOutcome.STOPPED_WITH_WRITE_IN_FLIGHT
+    ):
+        pending.append("write_in_flight")
+    if summary.unknown_unresolved:
+        pending.append("unknown")
+    return tuple(pending)
 
 
 def summarize_stop_state(summary: FinalSummary) -> UnitState:
@@ -409,16 +463,13 @@ def summarize_stop_state(summary: FinalSummary) -> UnitState:
         return UnitState.CRASHED
     if outcome is SummaryOutcome.KILLED:
         return UnitState.KILLED
-    if outcome is SummaryOutcome.STOPPED_WITH_WRITE_IN_FLIGHT:
-        return UnitState.STOPPED_WITH_WRITE_IN_FLIGHT
-    if outcome is SummaryOutcome.STOPPED_WITH_WORKING_ORDERS:
-        return UnitState.STOPPED_WITH_WORKING_ORDERS
-    if outcome is SummaryOutcome.STOPPED:
-        if summary.write_in_flight_unresolved:
+    if outcome in _STOP_SUMMARY_OUTCOMES:
+        pending = _stop_pending_fields(summary)
+        if "write_in_flight" in pending:
             return UnitState.STOPPED_WITH_WRITE_IN_FLIGHT
-        if summary.working_orders_unresolved:
+        if "working_orders" in pending:
             return UnitState.STOPPED_WITH_WORKING_ORDERS
-        if summary.unknown_unresolved:
+        if "unknown" in pending:
             return UnitState.UNKNOWN
         return UnitState.STOPPED
     return UnitState.UNKNOWN
@@ -434,31 +485,13 @@ def derive_stop_conclusion(
     validate_final_summary(
         summary, strategy_uuid=strategy_uuid, run_id=run_id, process=process
     )
-    pending = []
-    if summary.working_orders_unresolved or (
-        summary.outcome is SummaryOutcome.STOPPED_WITH_WORKING_ORDERS
-    ):
-        pending.append("working_orders")
-    if summary.write_in_flight_unresolved or (
-        summary.outcome is SummaryOutcome.STOPPED_WITH_WRITE_IN_FLIGHT
-    ):
-        pending.append("write_in_flight")
-    if summary.unknown_unresolved:
-        pending.append("unknown")
-
+    pending = _stop_pending_fields(summary)
     state = summarize_stop_state(summary)
-    if state is UnitState.STOPPED and pending:
-        # Defensive: a STOPPED outcome with a pending flag can never be clean.
-        state = (
-            UnitState.STOPPED_WITH_WRITE_IN_FLIGHT
-            if "write_in_flight" in pending
-            else UnitState.STOPPED_WITH_WORKING_ORDERS
-        )
     clean = state is UnitState.STOPPED and not pending
     return StopConclusion(
         state=state,
         clean=clean,
-        pending_fields=tuple(pending),
+        pending_fields=pending,
         outcome=summary.outcome,
     )
 
@@ -480,7 +513,13 @@ def classify_unit_state(
         raise_error("invalid_state_transition")
     if type(has_history_record) is not bool or type(observed_running) is not bool:
         raise_error("invalid_state_transition")
-    if summary_state is not None and type(summary_state) is not UnitState:
+    if summary_state is not None and (
+        type(summary_state) is not UnitState
+        or (
+            summary_state not in TERMINAL_UNIT_STATES
+            and summary_state is not UnitState.UNKNOWN
+        )
+    ):
         raise_error("invalid_state_transition")
     if process_outcome is not None and type(process_outcome) is not ProcessOutcome:
         raise_error("invalid_state_transition")
@@ -489,10 +528,12 @@ def classify_unit_state(
         return UnitState.NOT_INITIALIZED
     if identity_state is not IdentityState.PRESENT:
         return UnitState.UNKNOWN
+    if observed_running:
+        if not has_history_record and summary_state is None:
+            return UnitState.UNMANAGED_RUNNING
+        return UnitState.UNKNOWN
     if summary_state is not None:
         return summary_state
-    if observed_running and not has_history_record:
-        return UnitState.UNMANAGED_RUNNING
     if not has_history_record:
         return UnitState.INITIALIZED_NO_RUN
     if process_outcome is ProcessOutcome.CRASHED:

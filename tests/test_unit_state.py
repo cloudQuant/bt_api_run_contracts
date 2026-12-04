@@ -13,6 +13,7 @@ from bt_api_run_contracts import (
     ProcessIdentityRef,
     ProcessOutcome,
     RuntimeContractError,
+    StopConclusion,
     StopSource,
     SummaryOutcome,
     UnitState,
@@ -292,3 +293,118 @@ def test_summary_state_mapping_is_finite():
         state = summarize_stop_state(summary)
         assert isinstance(state, UnitState)
         assert state is not UnitState.STOPPED
+
+
+def test_stop_priority_uuid_canonical_equivalence_and_observed_running_safety():
+    # Explicit STOPPED_WITH_WORKING_ORDERS + write_in_flight_unresolved still prioritizes write_in_flight.
+    mixed = _summary(
+        outcome=SummaryOutcome.STOPPED_WITH_WORKING_ORDERS,
+        write_in_flight_unresolved=True,
+    )
+    assert summarize_stop_state(mixed) is UnitState.STOPPED_WITH_WRITE_IN_FLIGHT
+    mixed_conclusion = derive_stop_conclusion(
+        mixed,
+        strategy_uuid=mixed.strategy_uuid,
+        run_id=mixed.run_id,
+        process=mixed.process,
+    )
+    assert mixed_conclusion.state is UnitState.STOPPED_WITH_WRITE_IN_FLIGHT
+    assert mixed_conclusion.clean is False
+    assert mixed_conclusion.pending_fields == ("working_orders", "write_in_flight")
+
+    unknown_only = _summary(unknown_unresolved=True)
+    unknown_conclusion = derive_stop_conclusion(
+        unknown_only,
+        strategy_uuid=unknown_only.strategy_uuid,
+        run_id=unknown_only.run_id,
+        process=unknown_only.process,
+    )
+    assert unknown_conclusion.state is UnitState.UNKNOWN
+    assert unknown_conclusion.clean is False
+    assert unknown_conclusion.pending_fields == ("unknown",)
+
+    # Canonical vs hex/uppercase UUID equivalence while keeping wire spelling.
+    strat_id = uuid.uuid4()
+    run_uuid = uuid.uuid4()
+    hex_summary = _summary(strategy_uuid=strat_id.hex.upper(), run_id=str(run_uuid))
+    assert hex_summary.to_mapping()["strategy_uuid"] == strat_id.hex.upper()
+    assert (
+        validate_final_summary(
+            hex_summary,
+            strategy_uuid=str(strat_id),
+            run_id=run_uuid.hex,
+            process=hex_summary.process,
+        )
+        is hex_summary
+    )
+    with pytest.raises(RuntimeContractError) as bad_caller_uuid:
+        validate_final_summary(
+            hex_summary,
+            strategy_uuid=None,  # type: ignore[arg-type]
+            run_id=str(run_uuid),
+            process=hex_summary.process,
+        )
+    assert bad_caller_uuid.value.code == "invalid_summary"
+
+    with pytest.raises(RuntimeContractError) as malformed_caller_uuid:
+        validate_final_summary(
+            hex_summary,
+            strategy_uuid="not-a-uuid",
+            run_id=str(run_uuid),
+            process=hex_summary.process,
+        )
+    assert malformed_caller_uuid.value.code == "summary_identity_mismatch"
+
+    # Invalid summary timestamps / empty strings uniformly map to invalid_summary.
+    for bad_kw in (
+        {"stop_requested_at_utc": ""},
+        {"stop_requested_at_utc": "not-utc"},
+        {"startup_rejected": True, "rejection_code": ""},
+    ):
+        with pytest.raises(RuntimeContractError) as summary_err:
+            _summary(**bad_kw)
+        assert summary_err.value.code == "invalid_summary"
+
+    # StopConclusion guards tuple type and clean consistency.
+    for bad_conclusion_args in (
+        (UnitState.STOPPED, True, "working_orders", SummaryOutcome.STOPPED),
+        (UnitState.STOPPED, True, ("working_orders",), SummaryOutcome.STOPPED),
+        (UnitState.CRASHED, True, (), SummaryOutcome.CRASHED),
+        (UnitState.STOPPED, False, (), SummaryOutcome.STOPPED),
+    ):
+        with pytest.raises(RuntimeContractError) as concl_err:
+            StopConclusion(*bad_conclusion_args)  # type: ignore[arg-type]
+        assert concl_err.value.code == "invalid_summary"
+
+    # classify_unit_state fails closed when observed_running conflicts with history/summary.
+    assert (
+        classify_unit_state(
+            IdentityState.PRESENT, has_history_record=False, observed_running=True
+        )
+        is UnitState.UNMANAGED_RUNNING
+    )
+    assert (
+        classify_unit_state(
+            IdentityState.PRESENT,
+            has_history_record=True,
+            summary_state=UnitState.STOPPED,
+            observed_running=True,
+        )
+        is UnitState.UNKNOWN
+    )
+    assert (
+        classify_unit_state(
+            IdentityState.PRESENT,
+            has_history_record=False,
+            summary_state=UnitState.STOPPED,
+            observed_running=True,
+        )
+        is UnitState.UNKNOWN
+    )
+    with pytest.raises(RuntimeContractError) as non_terminal_summary:
+        classify_unit_state(
+            IdentityState.PRESENT,
+            has_history_record=True,
+            summary_state=UnitState.RUNNING,
+        )
+    assert non_terminal_summary.value.code == "invalid_state_transition"
