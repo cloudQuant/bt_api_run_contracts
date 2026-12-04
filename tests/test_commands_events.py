@@ -546,7 +546,30 @@ def test_command_step_outcome_and_event_equality_are_type_exact_and_zero_thaw(mo
         name="s1", code="stopped", at_utc="2026-11-15T10:00:00Z", detail={"ok": True}
     )
     assert step_true != step_one
+    assert "ok" not in repr(step_true)
+    assert repr(step_true) == "CommandStep(name='s1', code='stopped')"
     assert out_true != out_step_diff
     assert out_true != out_detail_diff
     assert evt_pos != evt_neg
     assert evt_pos != evt_float_item
+
+    for bad_event_kwargs in (
+        {"unit_name": ""},
+        {"unit_name": 123},
+        {"at_utc": ""},
+        {"at_utc": "not-utc"},
+        {"at_utc": "2026-11-15 10:00:00Z"},
+    ):
+        payload = {
+            "sequence": 1,
+            "kind": "stop_step",
+            "unit_name": "u",
+            "command_id": None,
+            "at_utc": "2026-11-15T10:00:00Z",
+            "code": None,
+            "detail": {},
+        }
+        payload.update(bad_event_kwargs)
+        with pytest.raises(RuntimeContractError) as evt_err:
+            RuntimeEvent.from_mapping(payload)
+        assert evt_err.value.code == "invalid_event"

@@ -259,6 +259,9 @@ class CommandStep:
             == object.__getattribute__(other, "detail")
         )
 
+    def __repr__(self) -> str:
+        return "CommandStep(name={!r}, code={!r})".format(self.name, self.code)
+
 
 @dataclass(frozen=True, repr=False)
 class CommandOutcome:
@@ -407,13 +410,19 @@ class RuntimeEvent:
         if type(self.kind) is not EventKind:
             raise_error("invalid_event")
         if self.unit_name is not None:
-            bounded_text(self.unit_name, code="invalid_event", max_length=64, max_bytes=128)
+            try:
+                bounded_text(self.unit_name, code="invalid_event", max_length=64, max_bytes=128)
+            except RuntimeContractError:
+                raise_error("invalid_event")
         if self.command_id is not None:
             try:
                 object.__setattr__(self, "command_id", canonical_uuid(self.command_id))
             except RuntimeContractError:
                 raise_error("invalid_event")
-        utc_text(self.at_utc)
+        try:
+            utc_text(self.at_utc, code="invalid_event")
+        except RuntimeContractError:
+            raise_error("invalid_event")
         _optional_result_code(self.code)
         object.__setattr__(
             self, "detail", freeze_json_mapping(self.detail, code="invalid_event")
