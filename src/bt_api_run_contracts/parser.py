@@ -149,6 +149,24 @@ class ValidatedRunConfig:
             raise RunConfigError("environment_mismatch")
         if type(self.references) is not References:
             raise RunConfigError("invalid_references")
+        try:
+            References(
+                *(
+                    object.__getattribute__(self.references, name)
+                    for name in (
+                        "strategy",
+                        "provider",
+                        "endpoint",
+                        "account",
+                        "credential",
+                        "scope",
+                    )
+                )
+            )
+        except RunConfigError:
+            raise RunConfigError("invalid_references") from None
+        except (AttributeError, IndexError, TypeError):
+            raise RunConfigError("invalid_references") from None
         if type(self.plugins) is not tuple:
             raise RunConfigError("invalid_plugins")
         names = []
@@ -167,6 +185,8 @@ class ValidatedRunConfig:
     def plugin_enabled(self, name: str) -> bool:
         """Return a plugin switch value without exposing mutable state."""
 
+        if type(name) is not str:
+            raise KeyError("plugin_not_declared")
         for plugin_name, enabled in self.plugins:
             if plugin_name == name:
                 return enabled
@@ -300,6 +320,8 @@ class ValidatedRunConfigV2:
     def plugin_enabled(self, name: str) -> bool:
         """Return a plugin switch without loading or authorizing the plugin."""
 
+        if type(name) is not str:
+            raise KeyError("plugin_not_declared")
         for plugin_name, enabled in self.plugins:
             if plugin_name == name:
                 return enabled
@@ -308,6 +330,8 @@ class ValidatedRunConfigV2:
     def strategy_parameter(self, name: str) -> object:
         """Return a declared immutable value without exposing it in repr output."""
 
+        if type(name) is not str:
+            raise KeyError("strategy_parameter_not_declared")
         for parameter_name, value in self.strategy_parameters:
             if parameter_name == name:
                 return value
@@ -318,7 +342,7 @@ class ValidatedRunConfigV2:
 
         _validate_strategy_parameter_items(self.strategy_parameters)
         return {
-            name: _parameter_value_to_python(value)
+            name: _to_python_validated(value)
             for name, value in self.strategy_parameters
         }
 
@@ -571,6 +595,18 @@ def _validate_nested_parameter(value: object, depth: int, budget: list) -> None:
     _raise("invalid_strategy_parameter_value")
 
 
+def _make_parameter_list(items: Tuple[object, ...]) -> StrategyParameterList:
+    instance = object.__new__(StrategyParameterList)
+    object.__setattr__(instance, "items", items)
+    return instance
+
+
+def _make_parameter_map(entries: Tuple[Tuple[str, object], ...]) -> StrategyParameterMap:
+    instance = object.__new__(StrategyParameterMap)
+    object.__setattr__(instance, "entries", entries)
+    return instance
+
+
 def _normalize_nested_parameter(value: object, depth: int, budget: list) -> object:
     _consume_parameter_budget(depth, budget)
     if _validate_scalar_parameter(value):
@@ -581,7 +617,7 @@ def _normalize_nested_parameter(value: object, depth: int, budget: list) -> obje
         items = tuple(
             _normalize_nested_parameter(item, depth + 1, budget) for item in value
         )
-        return StrategyParameterList(items)
+        return _make_parameter_list(items)
     if type(value) is dict:
         if len(value) > MAX_STRATEGY_PARAMETER_COLLECTION_ITEMS:
             _raise("invalid_strategy_parameter_value")
@@ -597,19 +633,21 @@ def _normalize_nested_parameter(value: object, depth: int, budget: list) -> obje
             entries.append(
                 (key, _normalize_nested_parameter(nested_value, depth + 1, budget))
             )
-        return StrategyParameterMap(tuple(sorted(entries)))
+        return _make_parameter_map(tuple(sorted(entries)))
     _raise("invalid_strategy_parameter_value")
+
+
+def _to_python_validated(value: object) -> object:
+    if type(value) is StrategyParameterList:
+        return [_to_python_validated(item) for item in value.items]
+    if type(value) is StrategyParameterMap:
+        return {key: _to_python_validated(item) for key, item in value.entries}
+    return value
 
 
 def _parameter_value_to_python(value: object) -> object:
     _validate_nested_parameter(value, 1, [0])
-    if type(value) is StrategyParameterList:
-        return [_parameter_value_to_python(item) for item in value.items]
-    if type(value) is StrategyParameterMap:
-        return {
-            key: _parameter_value_to_python(item) for key, item in value.entries
-        }
-    return value
+    return _to_python_validated(value)
 
 
 def _validate_strategy_parameter_items(items: object) -> None:

@@ -19,6 +19,8 @@ from .parser import (
     StrategyParameterMap,
     ValidatedRunConfig,
     ValidatedRunConfigV2,
+    _make_parameter_list,
+    _make_parameter_map,
     _validate_requested_capability_items,
     _validate_strategy_parameter_items,
     _validate_strategy_parameter_name,
@@ -142,10 +144,10 @@ def _copy_parameter_value(value: object) -> object:
 
     if type(value) is StrategyParameterList:
         items = object.__getattribute__(value, "items")
-        return StrategyParameterList(tuple(_copy_parameter_value(item) for item in items))
+        return _make_parameter_list(tuple(_copy_parameter_value(item) for item in items))
     if type(value) is StrategyParameterMap:
         entries = object.__getattribute__(value, "entries")
-        return StrategyParameterMap(
+        return _make_parameter_map(
             tuple((key, _copy_parameter_value(item)) for key, item in entries)
         )
     return value
@@ -367,7 +369,7 @@ def _config_parts(
         environment = object.__getattribute__(config, "environment")
         plugins = object.__getattribute__(config, "plugins")
     except RunConfigError:
-        raise
+        _raise("invalid_resolution_input")
     except (AttributeError, IndexError, TypeError):
         _raise("invalid_resolution_input")
     return mode, environment, values, plugins

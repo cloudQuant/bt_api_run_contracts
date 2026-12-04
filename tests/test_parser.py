@@ -759,6 +759,51 @@ class ParseConfigTests(unittest.TestCase):
             self.assertEqual(str(restored), str(err))
         self.assertEqual(RunConfigError(["unhashable"]).code, "invalid_schema")  # type: ignore[arg-type]
 
+    def test_v1_uninitialized_references_and_linear_parameter_conversion(self):
+        uninit_refs = object.__new__(References)
+        with self.assertRaises(RunConfigError) as caught:
+            ValidatedRunConfig(1, RunMode.PAPER, Environment.PAPER, uninit_refs, ())
+        self.assertEqual(caught.exception.code, "invalid_references")
+
+        class _AlwaysEqual:
+            def __eq__(self, other):
+                return True
+
+        v1 = parse_config(VALID_PAPER)
+        v2 = parse_config(VALID_PAPER_V2)
+        with self.assertRaises(KeyError):
+            v1.plugin_enabled(_AlwaysEqual())  # type: ignore[arg-type]
+        with self.assertRaises(KeyError):
+            v2.plugin_enabled(_AlwaysEqual())  # type: ignore[arg-type]
+        with self.assertRaises(KeyError):
+            v2.strategy_parameter(_AlwaysEqual())  # type: ignore[arg-type]
+
+        import bt_api_run_contracts.parser as parser_mod
+
+        deep_source = _v2_config(
+            parameters="  nested: [[[[[[[1, 2, 3]]]]]]]\n"
+        )
+        calls = [0]
+        original_validate = parser_mod._validate_nested_parameter
+
+        def _counting_validate(value, depth, budget):
+            calls[0] += 1
+            return original_validate(value, depth, budget)
+
+        parser_mod._validate_nested_parameter = _counting_validate
+        try:
+            parsed_v2 = parse_config(deep_source)
+            calls_after_parse = calls[0]
+            converted = parsed_v2.strategy_parameters_dict()
+            calls_for_dict = calls[0] - calls_after_parse
+        finally:
+            parser_mod._validate_nested_parameter = original_validate
+
+        self.assertEqual(converted["nested"], [[[[[[[1, 2, 3]]]]]]])
+        # 7 nested lists + 3 scalars = 10 nodes; linear single-pass validation visits exactly 10 nodes.
+        self.assertEqual(calls_after_parse, 10)
+        self.assertEqual(calls_for_dict, 10)
+
 
 if __name__ == "__main__":
     unittest.main()

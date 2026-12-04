@@ -762,6 +762,9 @@ class TrustedRegistryTests(unittest.TestCase):
         empty_plan = tuple.__new__(ResolvedPlan, ())
 
         self.assert_code("invalid_resolution_input", resolve_plan, empty_config, registry)
+        tampered_v1 = _config(route.references)
+        object.__setattr__(tampered_v1, "plugins", "corrupted")
+        self.assert_code("invalid_resolution_input", resolve_plan, tampered_v1, registry)
         self.assert_code("invalid_route", TrustedRegistry, (empty_route,))
         config = _config(route.references)
         self.assert_code("empty_registry", validate_plan, plan, config, empty_registry)
