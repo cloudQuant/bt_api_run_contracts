@@ -7,6 +7,7 @@ import uuid
 import pytest
 
 from bt_api_run_contracts import (
+    ALL_TARGET_COMMAND_ACTIONS,
     RESULT_CODES,
     ClientType,
     CommandAction,
@@ -41,17 +42,33 @@ def test_command_round_trips_and_write_actions_require_a_reason():
     assert mapping["action"] == "stop"
     assert mapping["status"] is None
 
-    with pytest.raises(RuntimeContractError) as caught:
-        RuntimeCommand(
-            command_id=_uuid(),
-            action=CommandAction.START,
-            unit_name="rb_ma_direct",
-            reason="",
-            actor="alice",
-            client=ClientType.CLI,
-            requested_at_utc="2026-11-15T10:00:00+00:00",
-        )
-    assert caught.value.code == "invalid_reason"
+    for blank_reason in ("", "   ", "\u3000\u3000", 123):
+        with pytest.raises(RuntimeContractError) as caught:
+            RuntimeCommand(
+                command_id=_uuid(),
+                action=CommandAction.START,
+                unit_name="rb_ma_direct",
+                reason=blank_reason,  # type: ignore[arg-type]
+                actor="alice",
+                client=ClientType.CLI,
+                requested_at_utc="2026-11-15T10:00:00+00:00",
+            )
+        assert caught.value.code == "invalid_reason"
+
+    unicode_reason = "  盘后例行停机 v1  "
+    preserved = RuntimeCommand(
+        command_id=_uuid(),
+        action=CommandAction.STOP,
+        unit_name="rb_ma_direct",
+        reason=unicode_reason,
+        actor="alice",
+        client=ClientType.CLI,
+        requested_at_utc="2026-11-15T10:00:00+00:00",
+    )
+    assert preserved.reason == unicode_reason
+    assert ALL_TARGET_COMMAND_ACTIONS == frozenset(
+        {CommandAction.STOP, CommandAction.STATUS, CommandAction.AUDIT}
+    )
 
     # Read-only commands do not mutate state and need no reason.
     read = RuntimeCommand(

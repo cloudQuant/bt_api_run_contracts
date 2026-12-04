@@ -131,10 +131,14 @@ def test_unit_targets_follow_the_operation():
         _request(operation="runtime.unit.stop", unit=None, all_units=True)
     )
     assert stopped_all.unit_name is None and stopped_all.all_units is True
+    assert stopped_all.is_aggregate_target is True
     started_all = ControlRequest.from_mapping(
         _request(operation="runtime.unit.start", unit=None, all_units=True)
     )
     assert started_all.unit_name is None and started_all.all_units is True
+    assert started_all.is_aggregate_target is True
+    single_start = ControlRequest.from_mapping(_request())
+    assert single_start.is_aggregate_target is False
     assert _code(
         ControlRequest.from_mapping,
         _request(operation="runtime.unit.start", unit="alpha", all_units=True),

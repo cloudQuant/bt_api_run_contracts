@@ -49,10 +49,13 @@ WRITE_ACTIONS = frozenset(
     }
 )
 
-#: ``stop --all``, ``status`` and ``audit`` accept a null unit target.
-_ALL_TARGET_ACTIONS = frozenset(
+#: Supervision commands are per-unit except ``stop --all``, ``status`` and
+#: ``audit``; aggregate control requests such as ``start --all`` and
+#: ``register`` without a unit fan out through the control ledger.
+ALL_TARGET_COMMAND_ACTIONS = frozenset(
     {CommandAction.STOP, CommandAction.STATUS, CommandAction.AUDIT}
 )
+_ALL_TARGET_ACTIONS = ALL_TARGET_COMMAND_ACTIONS
 MAX_COMMAND_STEPS = 256
 
 
@@ -125,7 +128,7 @@ class RuntimeCommand:
             raise_error("invalid_type")
         utc_text(self.requested_at_utc)
         if self.action in WRITE_ACTIONS:
-            if self.reason == "":
+            if type(self.reason) is not str or not self.reason.strip():
                 raise_error("invalid_reason")
             bounded_text(self.reason, code="invalid_reason", max_length=256, max_bytes=512)
         else:

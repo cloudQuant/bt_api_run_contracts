@@ -1,6 +1,7 @@
 """Pure-data config, supervision and identity contracts, independent of execution authority."""
 
 from .commands import (
+    ALL_TARGET_COMMAND_ACTIONS,
     WRITE_ACTIONS,
     ClientType,
     CommandAction,
@@ -114,6 +115,7 @@ from .registry import (
 )
 
 __all__ = [
+    "ALL_TARGET_COMMAND_ACTIONS",
     "AccessMode",
     "ApiConfig",
     "CONTROL_ENDPOINT",

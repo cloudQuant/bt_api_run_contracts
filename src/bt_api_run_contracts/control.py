@@ -277,8 +277,8 @@ class ControlRequest:
         if self.all_units and (not spec.allows_all_units or self.unit_name is not None):
             raise_error("invalid_parameter")
         if spec.kind == "unit_action" and not self.all_units and self.unit_name is None:
-            # ``stop --all`` is the only lifecycle action without one target;
-            # every other action must name a registered unit.
+            # ``start --all`` and ``stop --all`` require ``all_units=True``;
+            # every other lifecycle action must name one registered unit.
             raise_error("invalid_target")
         if spec.write:
             if type(self.reason) is not str or not self.reason.strip():
@@ -334,6 +334,11 @@ class ControlRequest:
             max_length=MAX_CONTROL_UNIT_NAME_LENGTH,
             max_bytes=128,
         )
+
+    @property
+    def is_aggregate_target(self) -> bool:
+        """Return whether the request targets control-ledger/all-unit scope rather than one unit."""
+        return self.unit_name is None
 
     def to_mapping(self) -> Dict[str, Any]:
         return {
