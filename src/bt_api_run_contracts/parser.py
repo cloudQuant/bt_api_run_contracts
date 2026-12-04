@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 from math import isfinite
-from typing import Dict, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 from unicodedata import category as _unicode_category
 
 import yaml
@@ -45,6 +45,17 @@ MAX_REQUESTED_CAPABILITIES = 4
 
 _TOP_LEVEL_FIELDS = frozenset(
     {"schema_version", "mode", "environment", "references", "plugins"}
+)
+_V2_TOP_LEVEL_FIELDS = frozenset(
+    {
+        "schema_version",
+        "mode",
+        "environment",
+        "references",
+        "plugins",
+        "strategy_parameters",
+        "requested_capabilities",
+    }
 )
 _REFERENCE_FIELDS = frozenset(
     {"strategy", "provider", "endpoint", "account", "credential", "scope"}
@@ -167,20 +178,7 @@ class ValidatedRunConfig:
             raise RunConfigError("invalid_references") from None
         except (AttributeError, IndexError, TypeError):
             raise RunConfigError("invalid_references") from None
-        if type(self.plugins) is not tuple:
-            raise RunConfigError("invalid_plugins")
-        names = []
-        for item in self.plugins:
-            if type(item) is not tuple or len(item) != 2:
-                raise RunConfigError("invalid_plugins")
-            name, enabled = item
-            if type(name) is not str or _PLUGIN_NAME.fullmatch(name) is None:
-                raise RunConfigError("invalid_plugin_name")
-            if type(enabled) is not bool:
-                raise RunConfigError("invalid_plugin_value")
-            names.append(name)
-        if names != sorted(set(names)):
-            raise RunConfigError("invalid_plugins")
+        _validate_plugin_items(self.plugins, max_plugins=None)
 
     def plugin_enabled(self, name: str) -> bool:
         """Return a plugin switch value without exposing mutable state."""
@@ -685,8 +683,12 @@ def _parse_strategy_parameters(value: object) -> Tuple[Tuple[str, object], ...]:
     return tuple(sorted(parameters))
 
 
-def _validate_plugin_items(items: object) -> None:
-    if type(items) is not tuple or len(items) > MAX_V2_PLUGINS:
+def _validate_plugin_items(
+    items: object, *, max_plugins: Optional[int] = MAX_V2_PLUGINS
+) -> None:
+    if type(items) is not tuple or (
+        max_plugins is not None and len(items) > max_plugins
+    ):
         _raise("invalid_plugins")
     names = []
     for item in items:
@@ -702,8 +704,12 @@ def _validate_plugin_items(items: object) -> None:
         _raise("invalid_plugins")
 
 
-def _parse_plugins(value: object) -> Tuple[Tuple[str, bool], ...]:
-    if type(value) is not dict or len(value) > MAX_V2_PLUGINS:
+def _parse_plugins(
+    value: object, *, max_plugins: Optional[int] = MAX_V2_PLUGINS
+) -> Tuple[Tuple[str, bool], ...]:
+    if type(value) is not dict or (
+        max_plugins is not None and len(value) > max_plugins
+    ):
         _raise("invalid_plugins")
     plugins = []
     for name, enabled in value.items():
@@ -713,6 +719,38 @@ def _parse_plugins(value: object) -> Tuple[Tuple[str, bool], ...]:
             _raise("invalid_plugin_value")
         plugins.append((name, enabled))
     return tuple(sorted(plugins))
+
+
+def _parse_run_mode(raw: Dict[str, object]) -> RunMode:
+    if "mode" not in raw:
+        _raise("missing_field")
+    mode_value = raw["mode"]
+    if type(mode_value) is not str:
+        _raise("invalid_mode")
+    try:
+        mode = RunMode(mode_value)
+    except ValueError:
+        mode = None
+    if mode is None:
+        _raise("invalid_mode")
+    if mode in (RunMode.REPLAY, RunMode.SHADOW):
+        _raise("mode_deferred")
+    return mode
+
+
+def _parse_environment(raw: Dict[str, object], mode: RunMode) -> Environment:
+    environment_value = raw["environment"]
+    if type(environment_value) is not str:
+        _raise("invalid_environment")
+    try:
+        environment = Environment(environment_value)
+    except ValueError:
+        environment = None
+    if environment is None:
+        _raise("invalid_environment")
+    if environment.value != mode.value:
+        _raise("environment_mismatch")
+    return environment
 
 
 def _validate_requested_capability_items(mode: object, capabilities: object) -> None:
@@ -757,57 +795,11 @@ def _parse_requested_capabilities(mode: RunMode, value: object) -> Tuple[str, ..
 
 
 def _parse_v2(raw: Dict[str, object]) -> ValidatedRunConfigV2:
-    if not set(raw).issubset(
-        {
-            "schema_version",
-            "mode",
-            "environment",
-            "references",
-            "plugins",
-            "strategy_parameters",
-            "requested_capabilities",
-        }
-    ):
+    if not set(raw).issubset(_V2_TOP_LEVEL_FIELDS):
         _raise("unknown_field")
-    if "mode" not in raw:
-        _raise("missing_field")
-    mode_value = raw["mode"]
-    if type(mode_value) is not str:
-        _raise("invalid_mode")
-    try:
-        mode = RunMode(mode_value)
-    except ValueError:
-        mode = None
-    if mode is None:
-        _raise("invalid_mode")
-    if mode in (RunMode.REPLAY, RunMode.SHADOW):
-        _raise("mode_deferred")
-
-    fields = frozenset(
-        {
-            "schema_version",
-            "mode",
-            "environment",
-            "references",
-            "plugins",
-            "strategy_parameters",
-            "requested_capabilities",
-        }
-    )
-    required = fields
-    _mapping_with_fields(raw, fields, required)
-
-    environment_value = raw["environment"]
-    if type(environment_value) is not str:
-        _raise("invalid_environment")
-    try:
-        environment = Environment(environment_value)
-    except ValueError:
-        environment = None
-    if environment is None:
-        _raise("invalid_environment")
-    if environment.value != mode.value:
-        _raise("environment_mismatch")
+    mode = _parse_run_mode(raw)
+    _mapping_with_fields(raw, _V2_TOP_LEVEL_FIELDS, _V2_TOP_LEVEL_FIELDS)
+    environment = _parse_environment(raw, mode)
 
     references_map = _mapping_with_fields(
         raw["references"],
@@ -873,38 +865,12 @@ def parse_config(source: Union[str, bytes]) -> Union[ValidatedRunConfig, Validat
 
     if not set(raw).issubset(_TOP_LEVEL_FIELDS):
         _raise("unknown_field")
-    if "mode" not in raw:
-        _raise("missing_field")
-    mode_value = raw["mode"]
-    if type(mode_value) is not str:
-        _raise("invalid_mode")
-    try:
-        mode = RunMode(mode_value)
-    except ValueError:
-        mode = None
-    if mode is None:
-        _raise("invalid_mode")
-    if mode in (RunMode.REPLAY, RunMode.SHADOW):
-        _raise("mode_deferred")
+    mode = _parse_run_mode(raw)
+    _mapping_with_fields(raw, _TOP_LEVEL_FIELDS, _TOP_LEVEL_FIELDS)
+    environment = _parse_environment(raw, mode)
 
-    required = frozenset({"schema_version", "mode", "environment", "references", "plugins"})
-    _mapping_with_fields(raw, _TOP_LEVEL_FIELDS, required)
-
-    environment_value = raw["environment"]
-    if type(environment_value) is not str:
-        _raise("invalid_environment")
-    try:
-        environment = Environment(environment_value)
-    except ValueError:
-        environment = None
-    if environment is None:
-        _raise("invalid_environment")
-    if environment.value != mode.value:
-        _raise("environment_mismatch")
-
-    raw_references = raw["references"]
     references_map = _mapping_with_fields(
-        raw_references,
+        raw["references"],
         _REFERENCE_FIELDS,
         _REFERENCE_FIELDS,
     )
@@ -921,21 +887,10 @@ def parse_config(source: Union[str, bytes]) -> Union[ValidatedRunConfig, Validat
         scope=references_map["scope"],
     )
 
-    raw_plugins = raw["plugins"]
-    if type(raw_plugins) is not dict:
-        _raise("invalid_plugins")
-    plugin_switches = []
-    for name, enabled in raw_plugins.items():
-        if type(name) is not str or _PLUGIN_NAME.fullmatch(name) is None:
-            _raise("invalid_plugin_name")
-        if type(enabled) is not bool:
-            _raise("invalid_plugin_value")
-        plugin_switches.append((name, enabled))
-
     return ValidatedRunConfig(
         schema_version=SCHEMA_VERSION,
         mode=mode,
         environment=environment,
         references=references,
-        plugins=tuple(sorted(plugin_switches)),
+        plugins=_parse_plugins(raw["plugins"], max_plugins=None),
     )

@@ -812,6 +812,20 @@ class ParseConfigTests(unittest.TestCase):
         self.assertEqual(calls_after_parse, 10)
         self.assertEqual(calls_for_dict, 10)
 
+        # V1 preserves unbounded plugin counts while V2 enforces MAX_V2_PLUGINS = 64.
+        v1_many_plugins = "".join("  p{}: false\n".format(i) for i in range(80))
+        self.assertEqual(len(parse_config(_config(plugins=v1_many_plugins)).plugins), 80)
+        v2_over_plugins = VALID_PAPER_V2.replace(
+            "plugins:\n"
+            "  gateway: true\n"
+            "  risk: false\n"
+            "  monitor: true\n"
+            "  execution: false\n"
+            "  runtime: true\n",
+            "plugins:\n" + "".join("  p{}: false\n".format(i) for i in range(65)),
+        )
+        self.assert_code("invalid_plugins", v2_over_plugins)
+
 
 if __name__ == "__main__":
     unittest.main()
