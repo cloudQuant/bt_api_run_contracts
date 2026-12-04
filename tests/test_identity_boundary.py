@@ -83,3 +83,38 @@ def test_identity_dtos_validate_fields_and_redact_sensitive_attributes():
         type("SubIdentity", (UnitIdentity,), {})
     with pytest.raises(TypeError):
         type("SubRead", (IdentityRead,), {})
+
+
+def test_verify_package_record_integrity_and_backend_guard(tmp_path, monkeypatch):
+    import importlib.util
+    import zipfile
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "verify_package.py"
+    if not script_path.is_file():
+        pytest.skip("scripts/verify_package.py is only present in repository checkout")
+
+    spec = importlib.util.spec_from_file_location("verify_package", script_path)
+    assert spec is not None and spec.loader is not None
+    verify_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify_mod)
+
+    src_copy = verify_mod._clean_source_copy(tmp_path)
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    wheel_path = verify_mod._build_purelib_wheel_stdlib(src_copy, wheel_dir)
+    verify_mod._verify_wheel_archive(wheel_path)
+
+    tampered_wheel = tmp_path / "tampered.whl"
+    with zipfile.ZipFile(wheel_path) as zin, zipfile.ZipFile(tampered_wheel, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "bt_api_run_contracts/__init__.py":
+                data = data + b"\n# tampered\n"
+            zout.writestr(item.filename, data)
+    with pytest.raises(SystemExit):
+        verify_mod._verify_wheel_archive(tampered_wheel)
+
+    monkeypatch.setattr(verify_mod, "_run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(verify_mod, "_setuptools_backend_ready", lambda *args, **kwargs: False)
+    with pytest.raises(SystemExit):
+        verify_mod.main(["--require-setuptools-backend"])
