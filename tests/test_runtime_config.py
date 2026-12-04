@@ -8,6 +8,7 @@ and records every still-open D66 decision as a finite readiness blocker.
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -24,10 +25,12 @@ from bt_api_run_contracts import (
 )
 
 
-# Use an absolute path in the host's native form.  On Windows a leading "/"
-# is root-relative (no drive), which os.path.join treats differently from the
-# product's abspath-based resolution; abspath keeps both sides consistent.
+# Use absolute paths in the host's native form.  On Windows a leading "/" is
+# root-relative (no drive), which os.path.join treats differently from the
+# product's abspath-based resolution and which os.path.isabs rejects on
+# Python 3.13+; abspath keeps both sides consistent.
 BASE_DIR = os.path.abspath("/opt/bt-runtime/configs")
+PYTHON_PATH = os.path.abspath("/usr/bin/python3")
 
 
 def _unit_yaml(**overrides):
@@ -36,7 +39,7 @@ def _unit_yaml(**overrides):
         "kind": "strategy",
         "dir": "../examples/007/rb_ma_direct",
         "entry": "run.py",
-        "python": "/usr/bin/python3",
+        "python": PYTHON_PATH,
         "args": ["--config", "config.yaml", "--run-seconds", "0"],
         "env_file": "../secrets/simnow.env",
         "access": "direct",
@@ -59,7 +62,7 @@ def _unit_yaml(**overrides):
             for nested_key, nested_value in value.items():
                 lines.append("      {}: {}".format(nested_key, nested_value))
         elif isinstance(value, str):
-            lines.append('    {}: "{}"'.format(key, value))
+            lines.append("    {}: {}".format(key, json.dumps(value)))
         else:
             lines.append("    {}: {}".format(key, value))
     return "\n".join(lines)
