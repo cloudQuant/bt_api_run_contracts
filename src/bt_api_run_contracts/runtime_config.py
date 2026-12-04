@@ -591,14 +591,22 @@ def _parse_operators(value: Any) -> Tuple[OperatorConfig, ...]:
     return tuple(result)
 
 
+def _fs_path_text(value: Any, *, code: str = "invalid_path") -> str:
+    try:
+        raw = os.fspath(value)
+    except TypeError:
+        raise RuntimeContractError(code) from None
+    return bounded_text(raw, code=code, max_length=4096, max_bytes=8192)
+
+
 def parse_runtime_config(
     source: Union[str, bytes], *, base_dir: Any
 ) -> ValidatedRuntimeConfig:
     """Parse one runtime configuration document without I/O beyond the input."""
-    base = os.path.abspath(os.fspath(base_dir))
+    base = os.path.abspath(_fs_path_text(base_dir))
 
     try:
-        text = _input_text(source)
+        text = _input_text(source, max_bytes=MAX_RUNTIME_CONFIG_BYTES)
     except RunConfigError as exc:
         raise RuntimeContractError(exc.code) from None
     try:
@@ -652,9 +660,10 @@ def parse_runtime_config(
 
 
 def parse_runtime_config_file(path: Any) -> ValidatedRuntimeConfig:
-    config_path = Path(os.fspath(path))
+    config_path = Path(_fs_path_text(path))
     try:
-        data = config_path.read_bytes()
+        with config_path.open("rb") as handle:
+            data = handle.read(MAX_RUNTIME_CONFIG_BYTES + 1)
     except FileNotFoundError:
         raise_error("config_not_found")
     except OSError:

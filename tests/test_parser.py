@@ -719,6 +719,25 @@ class ParseConfigTests(unittest.TestCase):
         self.assert_code("input_too_large", b" " * (MAX_CONFIG_BYTES + 1))
         self.assert_code("input_too_large", " " * (MAX_CONFIG_BYTES + 1))
 
+        base = VALID_PAPER + "# "
+        base_bytes = len(base.encode("utf-8"))
+        exact_m1 = base + ("a" * (MAX_CONFIG_BYTES - base_bytes - 2)) + "\n"
+        exact = base + ("a" * (MAX_CONFIG_BYTES - base_bytes - 1)) + "\n"
+        over_by_one = base + ("a" * (MAX_CONFIG_BYTES - base_bytes)) + "\n"
+        self.assertEqual(len(exact_m1.encode("utf-8")), MAX_CONFIG_BYTES - 1)
+        self.assertEqual(len(exact.encode("utf-8")), MAX_CONFIG_BYTES)
+        self.assertEqual(len(over_by_one.encode("utf-8")), MAX_CONFIG_BYTES + 1)
+        self.assertIsInstance(parse_config(exact_m1), ValidatedRunConfig)
+        self.assertIsInstance(parse_config(exact), ValidatedRunConfig)
+        self.assertIsInstance(parse_config(exact.encode("utf-8")), ValidatedRunConfig)
+        self.assert_code("input_too_large", over_by_one)
+        self.assert_code("input_too_large", over_by_one.encode("utf-8"))
+
+        multibyte = base + ("é" * ((MAX_CONFIG_BYTES - base_bytes) // 2 + 1)) + "\n"
+        self.assertLessEqual(len(multibyte), MAX_CONFIG_BYTES)
+        self.assertGreater(len(multibyte.encode("utf-8")), MAX_CONFIG_BYTES)
+        self.assert_code("input_too_large", multibyte)
+
     def test_parser_errors_do_not_reflect_yaml_or_secret_values(self):
         secret_marker = "private-value-not-for-diagnostics-91ad"
         malformed = "schema_version: 1\ninvalid: [\n" + secret_marker

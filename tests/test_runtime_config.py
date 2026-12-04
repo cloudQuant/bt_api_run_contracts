@@ -14,6 +14,8 @@ import pytest
 
 from bt_api_run_contracts import (
     AccessMode,
+    MAX_CONFIG_BYTES,
+    MAX_RUNTIME_CONFIG_BYTES,
     OperatorRole,
     RuntimeContractError,
     UnitKind,
@@ -457,3 +459,83 @@ def test_configuration_is_immutable_and_round_trips_its_unit_records():
         unit.name = "other"  # type: ignore[misc]
     assert config.units == (unit,)
     assert unit.to_mapping()["name"] == unit.name
+
+
+def test_runtime_config_enforces_256_kib_limit_and_bounded_file_reads(tmp_path, monkeypatch):
+    base_doc = _config(_unit_yaml()) + "# "
+    base_bytes = len(base_doc.encode("utf-8"))
+
+    above_64k = base_doc + ("a" * (MAX_CONFIG_BYTES - base_bytes + 32)) + "\n"
+    assert len(above_64k.encode("utf-8")) > MAX_CONFIG_BYTES
+    assert _parse(above_64k).units[0].name == "rb_ma_direct"
+
+    exact_m1 = base_doc + ("a" * (MAX_RUNTIME_CONFIG_BYTES - base_bytes - 2)) + "\n"
+    exact = base_doc + ("a" * (MAX_RUNTIME_CONFIG_BYTES - base_bytes - 1)) + "\n"
+    over_by_one = base_doc + ("a" * (MAX_RUNTIME_CONFIG_BYTES - base_bytes)) + "\n"
+    assert len(exact_m1.encode("utf-8")) == MAX_RUNTIME_CONFIG_BYTES - 1
+    assert len(exact.encode("utf-8")) == MAX_RUNTIME_CONFIG_BYTES
+    assert len(over_by_one.encode("utf-8")) == MAX_RUNTIME_CONFIG_BYTES + 1
+
+    assert _parse(exact_m1).units[0].name == "rb_ma_direct"
+    assert _parse(exact).units[0].name == "rb_ma_direct"
+    assert _parse(exact.encode("utf-8")).units[0].name == "rb_ma_direct"
+    assert _code(over_by_one) == "input_too_large"
+    assert _code(over_by_one.encode("utf-8")) == "input_too_large"
+
+    exact_file = tmp_path / "exact_256k.yaml"
+    exact_file.write_bytes(exact.encode("utf-8"))
+    assert parse_runtime_config_file(exact_file).units[0].name == "rb_ma_direct"
+
+    oversized_file = tmp_path / "oversized_runtime.yaml"
+    oversized_file.write_bytes(over_by_one.encode("utf-8") + (b"z" * 100_000))
+
+    read_lengths = []
+    real_open = type(oversized_file).open
+
+    class _CountingReader:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+        def read(self, size=-1):
+            chunk = self._inner.read(size)
+            read_lengths.append((size, len(chunk)))
+            return chunk
+
+    def _wrapped_open(self_path, *args, **kwargs):
+        return _CountingReader(real_open(self_path, *args, **kwargs))
+
+    monkeypatch.setattr(type(oversized_file), "open", _wrapped_open)
+    with pytest.raises(RuntimeContractError) as caught:
+        parse_runtime_config_file(oversized_file)
+    assert caught.value.code == "input_too_large"
+    assert read_lengths == [(MAX_RUNTIME_CONFIG_BYTES + 1, MAX_RUNTIME_CONFIG_BYTES + 1)]
+
+
+@pytest.mark.parametrize(
+    "bad_path, expected_code",
+    (
+        (None, "invalid_path"),
+        (123, "invalid_path"),
+        (b"/tmp/runtime.yaml", "invalid_path"),
+        ("bad\x00path.yaml", "invalid_path"),
+        ("bad\npath.yaml", "invalid_path"),
+        ("", "empty_value"),
+    ),
+)
+def test_runtime_config_path_and_base_dir_reject_non_text_and_control_chars(
+    bad_path, expected_code
+):
+    doc = _config(_unit_yaml())
+    with pytest.raises(RuntimeContractError) as caught_base:
+        parse_runtime_config(doc, base_dir=bad_path)
+    assert caught_base.value.code == expected_code
+
+    with pytest.raises(RuntimeContractError) as caught_file:
+        parse_runtime_config_file(bad_path)
+    assert caught_file.value.code == expected_code

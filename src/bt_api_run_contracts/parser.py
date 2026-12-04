@@ -372,9 +372,9 @@ def _raise(code: str) -> None:
     raise RunConfigError(code) from None
 
 
-def _input_text(source: Union[str, bytes]) -> str:
+def _input_text(source: Union[str, bytes], *, max_bytes: int = MAX_CONFIG_BYTES) -> str:
     if type(source) is bytes:
-        if len(source) > MAX_CONFIG_BYTES:
+        if len(source) > max_bytes:
             _raise("input_too_large")
         try:
             text = source.decode("utf-8", "strict")
@@ -385,7 +385,7 @@ def _input_text(source: Union[str, bytes]) -> str:
     elif type(source) is str:
         # A Unicode string cannot encode to fewer UTF-8 bytes than characters.
         # Reject the obvious oversized case before allocating another copy.
-        if len(source) > MAX_CONFIG_BYTES:
+        if len(source) > max_bytes:
             _raise("input_too_large")
         try:
             encoded = source.encode("utf-8", "strict")
@@ -393,7 +393,7 @@ def _input_text(source: Union[str, bytes]) -> str:
             encoded = None
         if encoded is None:
             _raise("invalid_utf8")
-        if len(encoded) > MAX_CONFIG_BYTES:
+        if len(encoded) > max_bytes:
             _raise("input_too_large")
         text = source
     else:
