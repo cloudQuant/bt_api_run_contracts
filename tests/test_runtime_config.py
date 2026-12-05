@@ -38,11 +38,12 @@ from bt_api_run_contracts import (
 )
 
 
-# Use an absolute path in the host's native form.  On Windows a leading "/"
-# is root-relative (no drive), which os.path.join treats differently from the
-# product's abspath-based resolution; abspath keeps both sides consistent.
+# Use absolute paths in the host's native form.  On Windows a leading "/" is
+# root-relative (no drive), which os.path.join treats differently from the
+# product's abspath-based resolution and which os.path.isabs rejects on
+# Python 3.13+; abspath keeps both sides consistent.
 BASE_DIR = os.path.abspath("/opt/bt-runtime/configs")
-DEFAULT_PYTHON = os.path.abspath("/usr/bin/python3")
+PYTHON_PATH = os.path.abspath("/usr/bin/python3")
 
 
 def _unit_yaml(**overrides):
@@ -51,7 +52,7 @@ def _unit_yaml(**overrides):
         "kind": "strategy",
         "dir": "../examples/007/rb_ma_direct",
         "entry": "run.py",
-        "python": DEFAULT_PYTHON,
+        "python": PYTHON_PATH,
         "args": ["--config", "config.yaml", "--run-seconds", "0"],
         "env_file": "../secrets/simnow.env",
         "access": "direct",
